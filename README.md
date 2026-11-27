@@ -9,10 +9,10 @@
 </p>
 
 <p align="center">
-  ![Python](https://img.shields.io/badge/Python-3.12-blue?logo=python&logoColor=white)
-  ![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688?logo=fastapi&logoColor=white)
-  ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Database-4169E1?logo=postgresql&logoColor=white)
-  ![Status](https://img.shields.io/badge/Status-In%20Development-orange)
+  <img src="https://img.shields.io/badge/Python-3.12-blue?logo=python&logoColor=white" alt="Python 3.12" />
+  <img src="https://img.shields.io/badge/FastAPI-Backend-009688?logo=fastapi&logoColor=white" alt="FastAPI" />
+  <img src="https://img.shields.io/badge/PostgreSQL-Database-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL" />
+  <img src="https://img.shields.io/badge/Status-In%20Development-orange" alt="In Development" />
 </p>
 
 ---
