@@ -1,0 +1,38 @@
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    app_name: str = "QueueLess API"
+    app_version: str = "0.1.0"
+    environment: str = "development"
+    debug: bool = True
+    api_prefix: str = "/api/v1"
+
+    database_url: str
+    test_database_url: str | None = None
+
+    email_verification_expire_minutes: int = 30
+    email_verification_resend_cooldown_seconds: int = 60
+
+    frontend_url: str = "http://localhost:3000"
+
+    aws_region: str | None = None
+    aws_access_key_id: str | None = None
+    aws_secret_access_key: str | None = None
+    ses_sender_email: str | None = None
+    
+    jwt_secret_key: str = Field(min_length=32)
+    jwt_algorithm: str = "HS256"
+    access_token_expire_minutes: int = Field(default=15, gt=0)
+    refresh_token_expire_days: int = Field(default=7, gt=0)
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+
+settings = Settings()
