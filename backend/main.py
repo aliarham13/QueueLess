@@ -3,7 +3,7 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import auth, health
+from app.api.routes import auth, health, business
 from settings import settings
 
 
@@ -21,8 +21,9 @@ app.add_middleware(
     ],
     allow_credentials=True,
     allow_methods=[
-        "GET",
-        "POST",
+    "GET",
+    "POST",
+    "PATCH",
     ],
     allow_headers=[
         "Authorization",
@@ -44,6 +45,11 @@ app.include_router(
     tags=["Authentication"],
 )
 
+app.include_router(
+    business.router,
+    prefix=f"{settings.api_prefix}/businesses",
+    tags=["Business"],
+)
 
 if __name__ == "__main__":
     uvicorn.run(
