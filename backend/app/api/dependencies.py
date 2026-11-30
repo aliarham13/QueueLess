@@ -23,7 +23,7 @@ from app.db.models.user import (
     RefreshToken,
 )
 from settings import settings
-
+from app.db.models.business import Business
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -151,3 +151,28 @@ def require_csrf_protection(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="CSRF protection header is missing or invalid.",
         )
+
+def get_current_business(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Business:
+
+    business = db.scalar(
+        select(Business).where(
+            Business.owner_id == current_user.id
+        )
+    )
+
+    if business is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Business profile not found. Complete business onboarding first.",
+        )
+
+    if not business.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your business account is inactive.",
+        )
+
+    return business

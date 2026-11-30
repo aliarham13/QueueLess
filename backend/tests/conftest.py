@@ -12,8 +12,7 @@ from app.db.models.user import (
     EmailVerificationToken,
 )
 from settings import settings
-
-
+from app.db.models.business import Business
 @pytest.fixture(scope="session")
 def test_engine():
     if not settings.test_database_url:
