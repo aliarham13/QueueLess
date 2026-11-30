@@ -316,10 +316,15 @@ class SessionQueue(Base):
     __tablename__ = "session_queues"
 
     __table_args__ = (
-        UniqueConstraint(
+         UniqueConstraint(
             "session_id",
             "queue_template_id",
             name="session_queues_session_template_key",
+        ),
+        UniqueConstraint(
+            "id",
+            "business_id",
+            name="session_queues_id_business_id_key",
         ),
         ForeignKeyConstraint(
             ["session_id", "business_id"],

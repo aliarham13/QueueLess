@@ -9,7 +9,7 @@ from fastapi import (
     status,
 )
 from sqlalchemy.orm import Session
-
+from app.api.routes import token
 from app.api.dependencies import get_current_business
 from app.db.database import get_db
 from app.db.models.business import Business
@@ -883,3 +883,5 @@ def cancel_session_queue_endpoint(
         QueueStateError,
     ) as error:
         _handle_queue_error(error)
+
+router.include_router(token.router)

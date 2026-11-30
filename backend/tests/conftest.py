@@ -18,6 +18,8 @@ from app.db.models.queue import (
     SessionQueue,
 )
 from app.db.models.business import Business
+from app.db.models.customer import Customer
+from app.db.models.token import Token
 from settings import settings
 @pytest.fixture(scope="session")
 def test_engine():
