@@ -11,8 +11,14 @@ from app.db.models.user import (
     BlacklistedToken,
     EmailVerificationToken,
 )
-from settings import settings
+from app.db.models.queue import (
+    QueueSchedule,
+    QueueTemplate,
+    QueueSession,
+    SessionQueue,
+)
 from app.db.models.business import Business
+from settings import settings
 @pytest.fixture(scope="session")
 def test_engine():
     if not settings.test_database_url:
