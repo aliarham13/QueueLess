@@ -14,7 +14,7 @@ from app.db.models.queue import (
     SessionQueue,
 )
 from app.db.models.token import Token
-
+from app.services.realtime import publish_queue_event
 from math import ceil
 class TokenNotFoundError(Exception):
     pass
@@ -160,6 +160,22 @@ def _commit_token(
 ) -> Token:
 
     try:
+        session_queue = db.get(
+            SessionQueue,
+            token.session_queue_id,
+        )
+
+        if session_queue is not None:
+            publish_queue_event(
+                db=db,
+                event=f"token.{token.status}",
+                business_id=token.business_id,
+                session_queue_id=session_queue.id,
+                template_id=session_queue.queue_template_id,
+                token_id=token.id,
+                customer_id=token.customer_id,
+            )
+
         db.commit()
         db.refresh(token)
 

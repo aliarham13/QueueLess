@@ -54,6 +54,7 @@ from app.services.queue import (
     update_queue_session,
     update_queue_template,
     update_session_queue,
+    generate_upcoming_queue_sessions,
 )
 
 
@@ -2100,3 +2101,252 @@ def test_business_cannot_access_another_business_queue_resources(
     )
 
     assert response.status_code == 404
+
+def test_generate_upcoming_recurring_queue_sessions(db):
+    now = datetime.now(timezone.utc).replace(
+        hour=12,
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
+
+    _, business = create_test_business(db)
+
+    schedule = create_queue_schedule(
+        db=db,
+        business_id=business.id,
+        schedule_data={
+            "name": "Daily Operations",
+            "schedule_type": "recurring",
+            "timezone": "UTC",
+            "effective_from": now.date(),
+            "effective_until": None,
+            "days_of_week": list(range(7)),
+            "start_time": time(0, 0),
+            "end_time": time(23, 59),
+        },
+    )
+
+    create_test_queue(
+        db,
+        business.id,
+        schedule.id,
+    )
+
+    processed = generate_upcoming_queue_sessions(
+        db=db,
+        now=now,
+        horizon_days=3,
+    )
+
+    sessions = db.scalars(
+        select(QueueSession).where(
+            QueueSession.schedule_id == schedule.id,
+        )
+    ).all()
+
+    assert processed == 3
+    assert len(sessions) == 3
+    assert {
+        session.session_date for session in sessions
+    } == {
+        now.date(),
+        now.date() + timedelta(days=1),
+        now.date() + timedelta(days=2),
+    }
+
+
+def test_generate_upcoming_one_time_queue_session(db):
+    now = datetime.now(timezone.utc)
+
+    _, business = create_test_business(db)
+
+    starts_at = now + timedelta(days=2)
+    ends_at = starts_at + timedelta(hours=4)
+
+    schedule = create_queue_schedule(
+        db=db,
+        business_id=business.id,
+        schedule_data={
+            "name": "One-time Event",
+            "schedule_type": "one_time",
+            "timezone": "UTC",
+            "one_time_starts_at": starts_at,
+            "one_time_ends_at": ends_at,
+        },
+    )
+
+    create_test_queue(
+        db,
+        business.id,
+        schedule.id,
+    )
+
+    processed = generate_upcoming_queue_sessions(
+        db=db,
+        now=now,
+        horizon_days=7,
+    )
+
+    sessions = db.scalars(
+        select(QueueSession).where(
+            QueueSession.schedule_id == schedule.id,
+        )
+    ).all()
+
+    assert processed == 1
+    assert len(sessions) == 1
+    assert sessions[0].session_date == starts_at.date()
+
+
+def test_generate_upcoming_sessions_respects_schedule_timezone(db):
+    now = datetime(
+        2026,
+        12,
+        1,
+        23,
+        30,
+        tzinfo=timezone.utc,
+    )
+
+    local_date = date(2026, 12, 2)
+
+    _, business = create_test_business(db)
+
+    schedule = create_queue_schedule(
+        db=db,
+        business_id=business.id,
+        schedule_data={
+            "name": "Pakistan Operations",
+            "schedule_type": "recurring",
+            "timezone": "Asia/Karachi",
+            "effective_from": local_date,
+            "effective_until": None,
+            "days_of_week": [local_date.weekday()],
+            "start_time": time(0, 0),
+            "end_time": time(23, 59),
+        },
+    )
+
+    create_test_queue(
+        db,
+        business.id,
+        schedule.id,
+    )
+
+    processed = generate_upcoming_queue_sessions(
+        db=db,
+        now=now,
+        horizon_days=1,
+    )
+
+    queue_session = db.scalar(
+        select(QueueSession).where(
+            QueueSession.schedule_id == schedule.id,
+        )
+    )
+
+    assert processed == 1
+    assert queue_session is not None
+    assert queue_session.session_date == local_date
+
+
+def test_generate_upcoming_sessions_skips_expired_schedule(db):
+    now = datetime.now(timezone.utc).replace(
+        hour=12,
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
+
+    _, business = create_test_business(db)
+
+    schedule = create_queue_schedule(
+        db=db,
+        business_id=business.id,
+        schedule_data={
+            "name": "Expired Operations",
+            "schedule_type": "recurring",
+            "timezone": "UTC",
+            "effective_from": now.date(),
+            "effective_until": None,
+            "days_of_week": [now.weekday()],
+            "start_time": time(8, 0),
+            "end_time": time(9, 0),
+        },
+    )
+
+    create_test_queue(
+        db,
+        business.id,
+        schedule.id,
+    )
+
+    processed = generate_upcoming_queue_sessions(
+        db=db,
+        now=now,
+        horizon_days=1,
+    )
+
+    queue_session = db.scalar(
+        select(QueueSession).where(
+            QueueSession.schedule_id == schedule.id,
+        )
+    )
+
+    assert processed == 0
+    assert queue_session is None
+
+
+def test_generate_upcoming_sessions_is_idempotent(db):
+    now = datetime.now(timezone.utc).replace(
+        hour=12,
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
+
+    _, business = create_test_business(db)
+
+    schedule = create_queue_schedule(
+        db=db,
+        business_id=business.id,
+        schedule_data={
+            "name": "Daily Operations",
+            "schedule_type": "recurring",
+            "timezone": "UTC",
+            "effective_from": now.date(),
+            "effective_until": None,
+            "days_of_week": [now.weekday()],
+            "start_time": time(0, 0),
+            "end_time": time(23, 59),
+        },
+    )
+
+    create_test_queue(
+        db,
+        business.id,
+        schedule.id,
+    )
+
+    first_run = generate_upcoming_queue_sessions(
+        db=db,
+        now=now,
+        horizon_days=1,
+    )
+
+    second_run = generate_upcoming_queue_sessions(
+        db=db,
+        now=now,
+        horizon_days=1,
+    )
+
+    sessions = db.scalars(
+        select(QueueSession).where(
+            QueueSession.schedule_id == schedule.id,
+        )
+    ).all()
+
+    assert first_run == 1
+    assert second_run == 1
+    assert len(sessions) == 1

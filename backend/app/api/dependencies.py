@@ -1,15 +1,12 @@
-
+from datetime import datetime, timezone
 from uuid import UUID
 
 import jwt
-from datetime import datetime, timezone
-
-from app.db.models.customer import Customer, CustomerSession
 from fastapi import (
     Depends,
     HTTPException,
-    status,
     Request,
+    status,
 )
 from fastapi.security import (
     HTTPAuthorizationCredentials,
@@ -19,13 +16,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
+from app.db.models.business import Business
+from app.db.models.customer import Customer, CustomerSession
 from app.db.models.user import (
     User,
     BlacklistedToken,
     RefreshToken,
 )
 from settings import settings
-from app.db.models.business import Business
+
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -38,21 +37,10 @@ def _unauthorized() -> HTTPException:
     )
 
 
-def get_current_token_payload(
-    credentials: HTTPAuthorizationCredentials | None = Depends(
-        bearer_scheme
-    ),
-) -> dict:
-
-    if credentials is None:
-        raise _unauthorized()
-
-    if credentials.scheme.lower() != "bearer":
-        raise _unauthorized()
-
+def decode_access_token(token: str) -> dict:
     try:
         payload = jwt.decode(
-            credentials.credentials,
+            token,
             settings.jwt_secret_key,
             algorithms=[settings.jwt_algorithm],
             options={
@@ -71,7 +59,6 @@ def get_current_token_payload(
         if payload.get("type") != "access":
             raise _unauthorized()
 
-        # Validate identifiers before using them in database queries.
         UUID(payload["sub"])
         UUID(payload["jti"])
         UUID(payload["family_id"])
@@ -90,9 +77,24 @@ def get_current_token_payload(
         raise _unauthorized() from error
 
 
-def get_current_user(
-    payload: dict = Depends(get_current_token_payload),
-    db: Session = Depends(get_db),
+def get_current_token_payload(
+    credentials: HTTPAuthorizationCredentials | None = Depends(
+        bearer_scheme
+    ),
+) -> dict:
+
+    if credentials is None:
+        raise _unauthorized()
+
+    if credentials.scheme.lower() != "bearer":
+        raise _unauthorized()
+
+    return decode_access_token(credentials.credentials)
+
+
+def get_user_from_payload(
+    payload: dict,
+    db: Session,
 ) -> User:
 
     user_id = UUID(payload["sub"])
@@ -133,30 +135,17 @@ def get_current_user(
     return user
 
 
-def require_csrf_protection(
-    request: Request,
-) -> None:
-
-    expected_origin = settings.frontend_url.rstrip("/")
-    request_origin = request.headers.get("origin")
-
-    if request_origin != expected_origin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Invalid request origin.",
-        )
-
-    requested_with = request.headers.get("x-requested-with")
-
-    if requested_with != "XMLHttpRequest":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="CSRF protection header is missing or invalid.",
-        )
-
-def get_current_business(
-    current_user: User = Depends(get_current_user),
+def get_current_user(
+    payload: dict = Depends(get_current_token_payload),
     db: Session = Depends(get_db),
+) -> User:
+
+    return get_user_from_payload(payload, db)
+
+
+def get_business_from_user(
+    current_user: User,
+    db: Session,
 ) -> Business:
 
     business = db.scalar(
@@ -168,7 +157,10 @@ def get_current_business(
     if business is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Business profile not found. Complete business onboarding first.",
+            detail=(
+                "Business profile not found. "
+                "Complete business onboarding first."
+            ),
         )
 
     if not business.is_active:
@@ -179,21 +171,19 @@ def get_current_business(
 
     return business
 
-def get_current_customer_token_payload(
-    credentials: HTTPAuthorizationCredentials | None = Depends(
-        bearer_scheme
-    ),
-) -> dict:
 
-    if credentials is None:
-        raise _unauthorized()
+def get_current_business(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Business:
 
-    if credentials.scheme.lower() != "bearer":
-        raise _unauthorized()
+    return get_business_from_user(current_user, db)
 
+
+def get_customer_access_token_payload(token: str) -> dict:
     try:
         payload = jwt.decode(
-            credentials.credentials,
+            token,
             settings.jwt_secret_key,
             algorithms=[settings.jwt_algorithm],
             options={
@@ -226,9 +216,26 @@ def get_current_customer_token_payload(
         raise _unauthorized() from error
 
 
-def get_current_customer(
-    payload: dict = Depends(get_current_customer_token_payload),
-    db: Session = Depends(get_db),
+def get_current_customer_token_payload(
+    credentials: HTTPAuthorizationCredentials | None = Depends(
+        bearer_scheme
+    ),
+) -> dict:
+
+    if credentials is None:
+        raise _unauthorized()
+
+    if credentials.scheme.lower() != "bearer":
+        raise _unauthorized()
+
+    return get_customer_access_token_payload(
+        credentials.credentials
+    )
+
+
+def get_customer_from_payload(
+    payload: dict,
+    db: Session,
 ) -> Customer:
 
     customer_id = UUID(payload["sub"])
@@ -240,8 +247,6 @@ def get_current_customer(
     if customer is None:
         raise _unauthorized()
 
-    # A customer must have at least one valid, non-revoked
-    # refresh session belonging to this token family.
     active_session = db.scalar(
         select(CustomerSession.id)
         .where(
@@ -257,3 +262,33 @@ def get_current_customer(
         raise _unauthorized()
 
     return customer
+
+
+def get_current_customer(
+    payload: dict = Depends(get_current_customer_token_payload),
+    db: Session = Depends(get_db),
+) -> Customer:
+
+    return get_customer_from_payload(payload, db)
+
+
+def require_csrf_protection(
+    request: Request,
+) -> None:
+
+    expected_origin = settings.frontend_url.rstrip("/")
+    request_origin = request.headers.get("origin")
+
+    if request_origin != expected_origin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid request origin.",
+        )
+
+    requested_with = request.headers.get("x-requested-with")
+
+    if requested_with != "XMLHttpRequest":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="CSRF protection header is missing or invalid.",
+        )

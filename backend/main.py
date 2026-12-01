@@ -1,15 +1,69 @@
+import asyncio
 import uvicorn
+
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from threading import Event
 
-from app.api.routes import auth, health, business, queue, customer_auth
+from app.services.realtime import listen_for_queue_events
+from app.api.routes import (
+    auth,
+    health,
+    business,
+    queue,
+    customer_auth,
+    websocket,
+)
+from app.services.session_scheduler import run_session_scheduler
 from settings import settings
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    scheduler_task = None
+    listener_task = None
+    listener_stop_event = Event()
+
+    if settings.session_scheduler_enabled:
+        scheduler_task = asyncio.create_task(
+            run_session_scheduler(),
+            name="queue-session-scheduler",
+        )
+
+    if settings.queue_realtime_enabled:
+        listener_task = asyncio.create_task(
+            asyncio.to_thread(
+                listen_for_queue_events,
+                listener_stop_event,
+                asyncio.get_running_loop(),
+            ),
+            name="queue-realtime-listener",
+        )
+
+    try:
+        yield
+
+    finally:
+        if listener_task is not None:
+            listener_stop_event.set()
+            await listener_task
+
+        if scheduler_task is not None:
+            scheduler_task.cancel()
+
+            try:
+                await scheduler_task
+
+            except asyncio.CancelledError:
+                pass
 
 app = FastAPI(
     title=settings.app_name,
     version=settings.app_version,
     debug=settings.debug,
+    lifespan=lifespan,
 )
 
 
@@ -62,6 +116,11 @@ app.include_router(
     tags=["Queues"],
 )
 
+app.include_router(
+    websocket.router,
+    prefix=settings.api_prefix,
+    tags=["WebSocket"],
+)
 
 if __name__ == "__main__":
     uvicorn.run(
