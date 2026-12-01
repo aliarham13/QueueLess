@@ -123,7 +123,7 @@ def register(
 
     except InvalidFullNameError as error:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(error),
         ) from error
 
@@ -326,6 +326,7 @@ def refresh(
                 "Refresh token is invalid or expired. "
                 "Please log in again."
             ),
+            headers=dict(response.headers),
         ) from error
 
     _set_refresh_cookie(

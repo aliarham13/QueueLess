@@ -154,6 +154,32 @@ def _commit_and_refresh(
                     template_id=template_id,
                 )
 
+        elif isinstance(record, QueueTemplate):
+            publish_queue_event(
+                db=db,
+                event="queue.updated",
+                business_id=record.business_id,
+                session_queue_id=None,
+                template_id=record.id,
+            )
+
+        elif isinstance(record, QueueSchedule):
+            templates = db.execute(
+                select(QueueTemplate.id).where(
+                    QueueTemplate.schedule_id == record.id,
+                    QueueTemplate.business_id == record.business_id,
+                )
+            ).all()
+
+            for (template_id,) in templates:
+                publish_queue_event(
+                    db=db,
+                    event="queue.updated",
+                    business_id=record.business_id,
+                    session_queue_id=None,
+                    template_id=template_id,
+                )
+
         db.commit()
         db.refresh(record)
 
@@ -162,7 +188,7 @@ def _commit_and_refresh(
     except Exception:
         db.rollback()
         raise
-
+    
 def _validate_timezone(timezone_name: str) -> ZoneInfo:
 
     if not isinstance(timezone_name, str) or not timezone_name.strip():
@@ -863,6 +889,27 @@ def generate_queue_session(
                     ends_at=ends_at,
                     status="scheduled",
                 )
+            )
+
+        db.flush()
+
+        session_queues = db.execute(
+            select(
+                SessionQueue.id,
+                SessionQueue.queue_template_id,
+            ).where(
+                SessionQueue.session_id == queue_session.id,
+                SessionQueue.business_id == business_id,
+            )
+        ).all()
+
+        for session_queue_id, template_id in session_queues:
+            publish_queue_event(
+                db=db,
+                event="queue.updated",
+                business_id=business_id,
+                session_queue_id=session_queue_id,
+                template_id=template_id,
             )
 
         db.commit()

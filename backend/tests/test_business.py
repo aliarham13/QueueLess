@@ -534,6 +534,41 @@ def test_create_business_endpoint_rejects_duplicate(
         "You already have a registered business."
     )
 
+def test_create_business_endpoint_rejects_invalid_data(
+    business_client,
+    db,
+    monkeypatch,
+):
+    user, password = create_authenticated_test_user(
+        db,
+        "invalid-business@example.com",
+    )
+
+    headers = authenticate_test_user(
+        business_client,
+        user.email,
+        password,
+    )
+
+    def raise_invalid_business_data(**kwargs):
+        raise InvalidBusinessDataError("Invalid business data.")
+
+    monkeypatch.setattr(
+        "app.api.routes.business.create_business",
+        raise_invalid_business_data,
+    )
+
+    response = business_client.post(
+        "/api/v1/businesses/",
+        json={
+            "name": "Test Business",
+            "category": "Retail",
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Invalid business data."
 
 def test_get_my_business_endpoint(
     business_client,
@@ -619,6 +654,51 @@ def test_update_my_business_endpoint(
     assert data["category"] == "Retail"
     assert data["description"] == "Updated description"
 
+def test_update_my_business_endpoint_rejects_invalid_data(
+    business_client,
+    db,
+    monkeypatch,
+):
+    user, password = create_authenticated_test_user(
+        db,
+        "invalid-update@example.com",
+    )
+
+    headers = authenticate_test_user(
+        business_client,
+        user.email,
+        password,
+    )
+
+    create_response = business_client.post(
+        "/api/v1/businesses/",
+        json={
+            "name": "Original Business",
+            "category": "Retail",
+        },
+        headers=headers,
+    )
+
+    assert create_response.status_code == 201
+
+    def raise_invalid_business_data(**kwargs):
+        raise InvalidBusinessDataError("Invalid business data.")
+
+    monkeypatch.setattr(
+        "app.api.routes.business.update_business",
+        raise_invalid_business_data,
+    )
+
+    response = business_client.patch(
+        "/api/v1/businesses/me",
+        json={
+            "name": "Updated Business",
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Invalid business data."
 
 def test_business_endpoints_reject_unauthenticated_requests(
     business_client,

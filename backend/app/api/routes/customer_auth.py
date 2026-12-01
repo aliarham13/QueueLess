@@ -265,6 +265,7 @@ def refresh_customer_session(
                 "Refresh token is invalid or expired. "
                 "Please verify your email again."
             ),
+            headers=dict(response.headers),
         ) from error
 
     _set_customer_refresh_cookie(

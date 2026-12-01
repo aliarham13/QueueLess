@@ -248,6 +248,137 @@ def test_refresh_endpoint_rejects_missing_cookie(db):
     finally:
         app.dependency_overrides.pop(get_db, None)
 
+def test_refresh_endpoint_rejects_invalid_cookie(db):
+    def override_get_db():
+        yield db
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        with TestClient(app) as test_client:
+            test_client.cookies.set(
+                "queueless_refresh_token",
+                "unknown-refresh-token",
+                path=f"{settings.api_prefix}/auth",
+            )
+
+            response = test_client.post(
+                f"{settings.api_prefix}/auth/refresh",
+                headers={
+                    "Origin": settings.frontend_url.rstrip("/"),
+                    "X-Requested-With": "XMLHttpRequest",
+                },
+            )
+
+        assert response.status_code == 401
+
+        assert response.json()["detail"] == (
+            "Refresh token is invalid or expired. "
+            "Please log in again."
+        )
+
+        set_cookie = response.headers.get("set-cookie", "").lower()
+
+        assert "queueless_refresh_token=" in set_cookie
+        assert "max-age=0" in set_cookie
+
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+def test_refresh_endpoint_rejects_reused_cookie(db):
+    user = create_user(db)
+
+    raw_token, _ = create_refresh_token(db, user)
+
+    # Consume the original token, making it a reused token.
+    refresh_access_token(
+        db=db,
+        raw_refresh_token=raw_token,
+    )
+
+    def override_get_db():
+        yield db
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        with TestClient(app) as test_client:
+            test_client.cookies.set(
+                "queueless_refresh_token",
+                raw_token,
+                path=f"{settings.api_prefix}/auth",
+            )
+
+            response = test_client.post(
+                f"{settings.api_prefix}/auth/refresh",
+                headers={
+                    "Origin": settings.frontend_url.rstrip("/"),
+                    "X-Requested-With": "XMLHttpRequest",
+                },
+            )
+
+        assert response.status_code == 401
+
+        assert response.json()["detail"] == (
+            "Refresh token is invalid or expired. "
+            "Please log in again."
+        )
+
+        set_cookie = response.headers.get("set-cookie", "").lower()
+
+        assert "queueless_refresh_token=" in set_cookie
+        assert "max-age=0" in set_cookie
+
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+
+def test_refresh_endpoint_rejects_reused_cookie(db):
+    user = create_user(db)
+
+    raw_token, _ = create_refresh_token(db, user)
+
+    # Consume the original token, making it a reused token.
+    refresh_access_token(
+        db=db,
+        raw_refresh_token=raw_token,
+    )
+
+    def override_get_db():
+        yield db
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        with TestClient(app) as test_client:
+            test_client.cookies.set(
+                "queueless_refresh_token",
+                raw_token,
+                path=f"{settings.api_prefix}/auth",
+            )
+
+            response = test_client.post(
+                f"{settings.api_prefix}/auth/refresh",
+                headers={
+                    "Origin": settings.frontend_url.rstrip("/"),
+                    "X-Requested-With": "XMLHttpRequest",
+                },
+            )
+
+        assert response.status_code == 401
+
+        assert response.json()["detail"] == (
+            "Refresh token is invalid or expired. "
+            "Please log in again."
+        )
+
+        set_cookie = response.headers.get("set-cookie", "").lower()
+
+        assert "queueless_refresh_token=" in set_cookie
+        assert "max-age=0" in set_cookie
+
+    finally:
+        app.dependency_overrides.pop(get_db, None)
 
 def test_concurrent_refresh_detects_token_reuse(
     test_session_factory,
