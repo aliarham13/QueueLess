@@ -2,7 +2,7 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import auth, health, business, queue
+from app.api.routes import auth, health, business, queue, customer_auth
 from settings import settings
 
 
@@ -45,6 +45,12 @@ app.include_router(
 )
 
 app.include_router(
+    customer_auth.router,
+    prefix=f"{settings.api_prefix}/customers/auth",
+    tags=["Customer Authentication"],
+)
+
+app.include_router(
     business.router,
     prefix=f"{settings.api_prefix}/businesses",
     tags=["Business"],
@@ -55,6 +61,7 @@ app.include_router(
     prefix=f"{settings.api_prefix}/queues",
     tags=["Queues"],
 )
+
 
 if __name__ == "__main__":
     uvicorn.run(

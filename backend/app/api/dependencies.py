@@ -2,7 +2,9 @@
 from uuid import UUID
 
 import jwt
+from datetime import datetime, timezone
 
+from app.db.models.customer import Customer, CustomerSession
 from fastapi import (
     Depends,
     HTTPException,
@@ -176,3 +178,82 @@ def get_current_business(
         )
 
     return business
+
+def get_current_customer_token_payload(
+    credentials: HTTPAuthorizationCredentials | None = Depends(
+        bearer_scheme
+    ),
+) -> dict:
+
+    if credentials is None:
+        raise _unauthorized()
+
+    if credentials.scheme.lower() != "bearer":
+        raise _unauthorized()
+
+    try:
+        payload = jwt.decode(
+            credentials.credentials,
+            settings.jwt_secret_key,
+            algorithms=[settings.jwt_algorithm],
+            options={
+                "require": [
+                    "sub",
+                    "jti",
+                    "family_id",
+                    "type",
+                    "iat",
+                    "exp",
+                ],
+            },
+        )
+
+        if payload.get("type") != "customer_access":
+            raise _unauthorized()
+
+        UUID(payload["sub"])
+        UUID(payload["jti"])
+        UUID(payload["family_id"])
+
+        return payload
+
+    except (
+        jwt.InvalidTokenError,
+        ValueError,
+        TypeError,
+        KeyError,
+    ) as error:
+        raise _unauthorized() from error
+
+
+def get_current_customer(
+    payload: dict = Depends(get_current_customer_token_payload),
+    db: Session = Depends(get_db),
+) -> Customer:
+
+    customer_id = UUID(payload["sub"])
+    family_id = UUID(payload["family_id"])
+    now = datetime.now(timezone.utc)
+
+    customer = db.get(Customer, customer_id)
+
+    if customer is None:
+        raise _unauthorized()
+
+    # A customer must have at least one valid, non-revoked
+    # refresh session belonging to this token family.
+    active_session = db.scalar(
+        select(CustomerSession.id)
+        .where(
+            CustomerSession.customer_id == customer_id,
+            CustomerSession.family_id == family_id,
+            CustomerSession.revoked_at.is_(None),
+            CustomerSession.expires_at > now,
+        )
+        .limit(1)
+    )
+
+    if active_session is None:
+        raise _unauthorized()
+
+    return customer
