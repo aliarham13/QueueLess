@@ -46,6 +46,19 @@ class Settings(BaseSettings):
         gt=0,
     )
 
+        # Automatic queue-session generation
+    session_scheduler_enabled: bool = True
+    session_scheduler_interval_seconds: int = Field(
+        default=60,
+        gt=0,
+    )
+    session_scheduler_horizon_days: int = Field(
+        default=7,
+        gt=0,
+    )
+        # Real-time queue updates
+    queue_realtime_enabled: bool = True
+    
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

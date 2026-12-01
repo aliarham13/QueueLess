@@ -15,7 +15,7 @@ from app.db.models.queue import (
     QueueSession,
     SessionQueue,
 )
-
+from app.services.realtime import publish_queue_event
 
 class QueueNotFoundError(Exception):
     pass
@@ -125,6 +125,35 @@ def _commit_and_refresh(
     record,
 ):
     try:
+        if isinstance(record, SessionQueue):
+            publish_queue_event(
+                db=db,
+                event="queue.updated",
+                business_id=record.business_id,
+                session_queue_id=record.id,
+                template_id=record.queue_template_id,
+            )
+
+        elif isinstance(record, QueueSession):
+            session_queues = db.execute(
+                select(
+                    SessionQueue.id,
+                    SessionQueue.queue_template_id,
+                ).where(
+                    SessionQueue.session_id == record.id,
+                    SessionQueue.business_id == record.business_id,
+                )
+            ).all()
+
+            for session_queue_id, template_id in session_queues:
+                publish_queue_event(
+                    db=db,
+                    event="queue.session_updated",
+                    business_id=record.business_id,
+                    session_queue_id=session_queue_id,
+                    template_id=template_id,
+                )
+
         db.commit()
         db.refresh(record)
 
@@ -133,7 +162,6 @@ def _commit_and_refresh(
     except Exception:
         db.rollback()
         raise
-
 
 def _validate_timezone(timezone_name: str) -> ZoneInfo:
 
@@ -1530,3 +1558,100 @@ def get_public_queue(
         "waiting_count": 0,
         "is_accepting_customers": False,
     }
+
+def generate_upcoming_queue_sessions(
+    db: Session,
+    now: datetime | None = None,
+    horizon_days: int = 7,
+) -> int:
+    if type(horizon_days) is not int or horizon_days < 1:
+        raise ValueError(
+            "The generation horizon must be a positive integer."
+        )
+
+    now = now or _now()
+
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError(
+            "The current datetime must include timezone information."
+        )
+
+    schedules = db.scalars(
+        select(QueueSchedule).where(
+            QueueSchedule.is_active.is_(True),
+            QueueSchedule.revoked_at.is_(None),
+        )
+    ).all()
+
+    processed_sessions = 0
+
+    for schedule in schedules:
+        local_timezone = _validate_timezone(schedule.timezone)
+
+        local_today = now.astimezone(local_timezone).date()
+        last_date = local_today + timedelta(days=horizon_days - 1)
+
+        if schedule.schedule_type == "recurring":
+            start_date = max(
+                local_today,
+                schedule.effective_from,
+            )
+
+            end_date = last_date
+
+            if schedule.effective_until is not None:
+                end_date = min(
+                    end_date,
+                    schedule.effective_until,
+                )
+
+            if start_date > end_date:
+                continue
+
+            session_dates = (
+                start_date + timedelta(days=offset)
+                for offset in range(
+                    (end_date - start_date).days + 1
+                )
+            )
+
+        elif schedule.schedule_type == "one_time":
+            session_date = (
+                schedule.one_time_starts_at
+                .astimezone(local_timezone)
+                .date()
+            )
+
+            if not local_today <= session_date <= last_date:
+                continue
+
+            session_dates = [session_date]
+
+        else:
+            continue
+
+        for session_date in session_dates:
+            session_window = _get_session_window(
+                schedule,
+                session_date,
+            )
+
+            if session_window is None:
+                continue
+
+            _, ends_at = session_window
+
+            if ends_at <= now:
+                continue
+
+            queue_session = generate_queue_session(
+                db=db,
+                business_id=schedule.business_id,
+                schedule_id=schedule.id,
+                session_date=session_date,
+            )
+
+            if queue_session is not None:
+                processed_sessions += 1
+
+    return processed_sessions

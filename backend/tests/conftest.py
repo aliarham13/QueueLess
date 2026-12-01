@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 from main import app
 from app.api.routes import customer_auth as customer_auth_routes
 from app.db.database import get_db
-
 from app.db.models.base import Base
 from app.db.models.user import (
     User,
@@ -128,3 +127,25 @@ def customer_client(db, monkeypatch, customer_sent_emails):
             yield test_client
     finally:
         app.dependency_overrides.pop(get_db, None)
+
+@pytest.fixture(autouse=True)
+def disable_session_scheduler(monkeypatch):
+    monkeypatch.setattr(
+        settings,
+        "session_scheduler_enabled",
+        False,
+    )
+
+@pytest.fixture(autouse=True)
+def disable_background_services(monkeypatch):
+    monkeypatch.setattr(
+        settings,
+        "session_scheduler_enabled",
+        False,
+    )
+
+    monkeypatch.setattr(
+        settings,
+        "queue_realtime_enabled",
+        False,
+    )
