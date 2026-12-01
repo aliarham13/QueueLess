@@ -203,3 +203,27 @@ class EndQueueRequest(BaseModel):
         min_length=1,
         max_length=2000,
     )
+
+class PublicQueueResponse(BaseModel):
+    business_name: str
+    queue_name: str
+    description: str | None
+
+    status: Literal[
+        "scheduled",
+        "active",
+        "paused",
+        "completed",
+        "ended",
+        "cancelled",
+        "unavailable",
+    ]
+
+    session_date: date | None
+    starts_at: datetime | None
+    ends_at: datetime | None
+
+    currently_serving_token: int | None
+    waiting_count: int
+
+    is_accepting_customers: bool

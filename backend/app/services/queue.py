@@ -1,12 +1,14 @@
+from datetime import date, datetime, time, timedelta, timezone
 
-from datetime import date, datetime, time, timezone
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.db.models.business import Business
+from app.db.models.token import Token
 from app.db.models.queue import (
     QueueSchedule,
     QueueTemplate,
@@ -1298,3 +1300,233 @@ def cancel_session_queue(
         {"scheduled"},
         "cancelled",
     )
+
+
+def _get_next_public_session_window(
+    schedule: QueueSchedule,
+    current_time: datetime,
+    after_date: date,
+) -> tuple[date, datetime, datetime] | None:
+
+    local_timezone = _validate_timezone(schedule.timezone)
+
+    if schedule.schedule_type == "one_time":
+        session_date = schedule.one_time_starts_at.astimezone(
+            local_timezone
+        ).date()
+
+        if session_date < after_date:
+            return None
+
+        session_window = _get_session_window(
+            schedule,
+            session_date,
+        )
+
+        if session_window is None:
+            return None
+
+        starts_at, ends_at = session_window
+
+        if ends_at <= current_time:
+            return None
+
+        return session_date, starts_at, ends_at
+
+    if schedule.schedule_type == "recurring":
+        candidate_date = max(
+            after_date,
+            schedule.effective_from,
+        )
+
+        for day_offset in range(8):
+            session_date = candidate_date + timedelta(
+                days=day_offset
+            )
+
+            if (
+                schedule.effective_until is not None
+                and session_date > schedule.effective_until
+            ):
+                break
+
+            session_window = _get_session_window(
+                schedule,
+                session_date,
+            )
+
+            if session_window is None:
+                continue
+
+            starts_at, ends_at = session_window
+
+            if ends_at <= current_time:
+                continue
+
+            return session_date, starts_at, ends_at
+
+    return None
+
+
+def get_public_queue(
+    db: Session,
+    template_id: UUID,
+) -> dict:
+
+    template = db.scalar(
+        select(QueueTemplate).where(
+            QueueTemplate.id == template_id,
+        )
+    )
+
+    if (
+        template is None
+        or not template.is_active
+        or template.revoked_at is not None
+    ):
+        raise QueueNotFoundError("Public queue not found.")
+
+    business = db.scalar(
+        select(Business).where(
+            Business.id == template.business_id,
+            Business.is_active.is_(True),
+        )
+    )
+
+    if business is None:
+        raise QueueNotFoundError("Public queue not found.")
+
+    schedule = db.scalar(
+        select(QueueSchedule).where(
+            QueueSchedule.id == template.schedule_id,
+            QueueSchedule.business_id == business.id,
+            QueueSchedule.is_active.is_(True),
+            QueueSchedule.revoked_at.is_(None),
+        )
+    )
+
+    if schedule is None:
+        raise QueueNotFoundError("Public queue not found.")
+
+    current_time = _now()
+    local_timezone = _validate_timezone(schedule.timezone)
+
+    after_date = current_time.astimezone(
+        local_timezone
+    ).date()
+
+    for _ in range(8):
+        next_session = _get_next_public_session_window(
+            schedule=schedule,
+            current_time=current_time,
+            after_date=after_date,
+        )
+
+        if next_session is None:
+            break
+
+        session_date, starts_at, ends_at = next_session
+
+        queue_session = db.scalar(
+            select(QueueSession).where(
+                QueueSession.business_id == business.id,
+                QueueSession.schedule_id == schedule.id,
+                QueueSession.session_date == session_date,
+            )
+        )
+
+        if queue_session is None:
+            return {
+                "business_name": business.name,
+                "queue_name": template.name,
+                "description": template.description,
+                "status": "scheduled",
+                "session_date": session_date,
+                "starts_at": starts_at,
+                "ends_at": ends_at,
+                "currently_serving_token": None,
+                "waiting_count": 0,
+                "is_accepting_customers": False,
+            }
+
+        if (
+            queue_session.status in TERMINAL_STATUSES
+            or queue_session.ends_at <= current_time
+        ):
+            after_date = session_date + timedelta(days=1)
+            continue
+
+        session_queue = db.scalar(
+            select(SessionQueue).where(
+                SessionQueue.business_id == business.id,
+                SessionQueue.session_id == queue_session.id,
+                SessionQueue.queue_template_id == template.id,
+            )
+        )
+
+        if session_queue is None:
+            after_date = session_date + timedelta(days=1)
+            continue
+
+        if (
+            session_queue.status in TERMINAL_STATUSES
+            or session_queue.ends_at <= current_time
+        ):
+            after_date = session_date + timedelta(days=1)
+            continue
+
+        status = "scheduled"
+
+        if (
+            queue_session.status == "paused"
+            or session_queue.status == "paused"
+        ):
+            status = "paused"
+
+        elif (
+            queue_session.status == "active"
+            and session_queue.status == "active"
+        ):
+            status = "active"
+
+        waiting_count = db.scalar(
+            select(func.count(Token.id)).where(
+                Token.business_id == business.id,
+                Token.session_queue_id == session_queue.id,
+                Token.status == "waiting",
+            )
+        ) or 0
+
+        currently_serving_token = db.scalar(
+            select(Token.token_number).where(
+                Token.business_id == business.id,
+                Token.session_queue_id == session_queue.id,
+                Token.status == "serving",
+            )
+        )
+
+        return {
+            "business_name": business.name,
+            "queue_name": session_queue.name,
+            "description": session_queue.description,
+            "status": status,
+            "session_date": queue_session.session_date,
+            "starts_at": session_queue.starts_at,
+            "ends_at": session_queue.ends_at,
+            "currently_serving_token": currently_serving_token,
+            "waiting_count": waiting_count,
+            "is_accepting_customers": status == "active",
+        }
+
+    return {
+        "business_name": business.name,
+        "queue_name": template.name,
+        "description": template.description,
+        "status": "unavailable",
+        "session_date": None,
+        "starts_at": None,
+        "ends_at": None,
+        "currently_serving_token": None,
+        "waiting_count": 0,
+        "is_accepting_customers": False,
+    }

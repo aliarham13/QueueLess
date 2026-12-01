@@ -1,4 +1,3 @@
-
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -6,10 +5,17 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.db.models.queue import QueueSession, SessionQueue
+from app.db.models.business import Business
+from app.db.models.customer import Customer
+from app.db.models.queue import (
+    QueueSchedule,
+    QueueSession,
+    QueueTemplate,
+    SessionQueue,
+)
 from app.db.models.token import Token
 
-
+from math import ceil
 class TokenNotFoundError(Exception):
     pass
 
@@ -253,6 +259,223 @@ def create_walk_in_token(
 
     return _commit_token(db, token)
 
+def create_customer_token(
+    db: Session,
+    template_id: UUID,
+    customer: Customer,
+) -> Token:
+    """
+    Create a token for an authenticated customer using a public
+    queue template link.
+
+    The active SessionQueue is resolved internally. Customers never
+    submit a session_queue_id or customer_id.
+    """
+
+    template = db.scalar(
+        select(QueueTemplate).where(
+            QueueTemplate.id == template_id,
+            QueueTemplate.is_active.is_(True),
+            QueueTemplate.revoked_at.is_(None),
+        )
+    )
+
+    if template is None:
+        raise TokenNotFoundError("Public queue not found.")
+
+    customer_name = customer.name
+
+    if (
+        not isinstance(customer_name, str)
+        or not customer_name.strip()
+        or len(customer_name.strip()) > 150
+    ):
+        raise InvalidTokenDataError(
+            "Customer name must contain between 1 and 150 characters."
+        )
+
+    now = _now()
+
+    # Resolve and lock the currently active session queue.
+    # This serializes token creation for both walk-in and registered
+    # customers, preventing duplicate token numbers.
+    session_queue = db.scalar(
+        select(SessionQueue)
+        .join(
+            QueueSession,
+            SessionQueue.session_id == QueueSession.id,
+        )
+        .join(
+            QueueSchedule,
+            QueueSession.schedule_id == QueueSchedule.id,
+        )
+        .join(
+            Business,
+            SessionQueue.business_id == Business.id,
+        )
+        .where(
+            SessionQueue.queue_template_id == template.id,
+            SessionQueue.business_id == template.business_id,
+            SessionQueue.status == "active",
+            SessionQueue.starts_at <= now,
+            SessionQueue.ends_at > now,
+            QueueSession.status == "active",
+            QueueSession.starts_at <= now,
+            QueueSession.ends_at > now,
+            QueueSchedule.is_active.is_(True),
+            QueueSchedule.revoked_at.is_(None),
+            Business.is_active.is_(True),
+        )
+        .with_for_update(of=SessionQueue)
+    )
+
+    if session_queue is None:
+        raise TokenStateError(
+            "This queue is not currently accepting customers."
+        )
+
+    # Do not allow the same customer to hold multiple active
+    # tokens in the same session queue.
+    existing_token = db.scalar(
+        select(Token.id).where(
+            Token.business_id == session_queue.business_id,
+            Token.session_queue_id == session_queue.id,
+            Token.customer_id == customer.id,
+            Token.status.in_(["waiting", "serving"]),
+        )
+    )
+
+    if existing_token is not None:
+        raise TokenConflictError(
+            "You already have an active token in this queue."
+        )
+
+    last_token_number = db.scalar(
+        select(func.max(Token.token_number)).where(
+            Token.business_id == session_queue.business_id,
+            Token.session_queue_id == session_queue.id,
+        )
+    )
+
+    token = Token(
+        business_id=session_queue.business_id,
+        session_queue_id=session_queue.id,
+        customer_id=customer.id,
+        token_number=(last_token_number or 0) + 1,
+        customer_name=customer_name.strip(),
+        customer_phone=None,
+        status="waiting",
+    )
+
+    db.add(token)
+
+    return _commit_token(db, token)
+
+
+
+def list_customer_tokens(
+    db: Session,
+    customer_id: UUID,
+    limit: int = 20,
+    offset: int = 0,
+) -> list[Token]:
+
+    return db.scalars(
+        select(Token)
+        .where(
+            Token.customer_id == customer_id,
+        )
+        .order_by(
+            Token.created_at.desc(),
+            Token.id.desc(),
+        )
+        .limit(limit)
+        .offset(offset)
+    ).all()
+
+
+def get_customer_token(
+    db: Session,
+    customer_id: UUID,
+    token_id: UUID,
+) -> Token:
+
+    token = db.scalar(
+        select(Token).where(
+            Token.id == token_id,
+            Token.customer_id == customer_id,
+        )
+    )
+
+    if token is None:
+        raise TokenNotFoundError("Token not found.")
+
+    return token
+
+
+def cancel_customer_token(
+    db: Session,
+    customer_id: UUID,
+    token_id: UUID,
+) -> Token:
+
+    # First resolve the token's queue without locking the token.
+    # This allows us to follow the same lock order as business
+    # token operations: SessionQueue first, then Token.
+    token_reference = db.execute(
+        select(
+            Token.business_id,
+            Token.session_queue_id,
+        ).where(
+            Token.id == token_id,
+            Token.customer_id == customer_id,
+        )
+    ).first()
+
+    if token_reference is None:
+        raise TokenNotFoundError("Token not found.")
+
+    business_id, session_queue_id = token_reference
+
+    # Lock the queue first to serialize this operation with
+    # call-next and other token lifecycle operations.
+    session_queue = _get_session_queue(
+        db,
+        business_id,
+        session_queue_id,
+        lock=True,
+    )
+
+    _validate_token_operations(
+        db,
+        business_id,
+        session_queue,
+    )
+
+    # Recheck ownership while retrieving the locked token.
+    token = db.scalar(
+        select(Token)
+        .where(
+            Token.id == token_id,
+            Token.customer_id == customer_id,
+            Token.business_id == business_id,
+            Token.session_queue_id == session_queue_id,
+        )
+        .with_for_update()
+    )
+
+    if token is None:
+        raise TokenNotFoundError("Token not found.")
+
+    if token.status != "waiting":
+        raise TokenStateError(
+            "Only a waiting token can be cancelled."
+        )
+
+    token.status = "cancelled"
+
+    return _commit_token(db, token)
+
 
 def list_queue_tokens(
     db: Session,
@@ -467,3 +690,99 @@ def cancel_queue_token(
     token.status = "cancelled"
 
     return _commit_token(db, token)
+
+
+def get_customer_token_tracking(
+    db: Session,
+    customer_id: UUID,
+    token_id: UUID,
+) -> dict:
+    token = db.scalar(
+        select(Token).where(
+            Token.id == token_id,
+            Token.customer_id == customer_id,
+        )
+    )
+
+    if token is None:
+        raise TokenNotFoundError("Token not found.")
+
+    session_queue_id = token.session_queue_id
+
+    waiting_count = db.scalar(
+        select(func.count(Token.id)).where(
+            Token.session_queue_id == session_queue_id,
+            Token.status == "waiting",
+        )
+    ) or 0
+
+    currently_serving_token = db.scalar(
+        select(Token.token_number).where(
+            Token.session_queue_id == session_queue_id,
+            Token.status == "serving",
+        )
+    )
+
+    people_ahead = 0
+
+    if token.status == "waiting":
+        waiting_ahead_count = db.scalar(
+            select(func.count(Token.id)).where(
+                Token.session_queue_id == session_queue_id,
+                Token.status == "waiting",
+                Token.token_number < token.token_number,
+            )
+        ) or 0
+
+        people_ahead = waiting_ahead_count
+
+        if currently_serving_token is not None:
+            people_ahead += 1
+
+    estimated_wait_minutes = None
+
+    if token.status == "serving":
+        estimated_wait_minutes = 0
+
+    elif token.status == "waiting" and people_ahead == 0:
+        estimated_wait_minutes = 0
+
+    elif token.status == "waiting":
+        average_duration_query = db.execute(
+            select(
+                func.count(Token.id),
+                func.avg(
+                    func.extract(
+                        "epoch",
+                        Token.completed_at - Token.called_at,
+                    )
+                ),
+            ).where(
+                Token.session_queue_id == session_queue_id,
+                Token.status == "completed",
+                Token.called_at.is_not(None),
+                Token.completed_at.is_not(None),
+                Token.completed_at > Token.called_at,
+            )
+        )
+
+        completed_count, average_duration_seconds = (
+            average_duration_query.one()
+        )
+
+        if completed_count >= 3 and average_duration_seconds is not None:
+            estimated_wait_minutes = ceil(
+                (
+                    float(average_duration_seconds)
+                    * people_ahead
+                ) / 60
+            )
+
+    return {
+        "token_number": token.token_number,
+        "status": token.status,
+        "people_ahead": people_ahead,
+        "currently_serving_token": currently_serving_token,
+        "waiting_count": waiting_count,
+        "estimated_wait_minutes": estimated_wait_minutes,
+    }

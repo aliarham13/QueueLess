@@ -5,7 +5,7 @@ from threading import Barrier
 from uuid import uuid4
 
 import pytest
-
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete, func, select
 
 from app.db.models.business import Business
@@ -39,6 +39,7 @@ from app.services.token import (
     get_queue_token,
     list_queue_tokens,
     skip_queue_token,
+    get_customer_token_tracking,
 )
 
 
@@ -1452,3 +1453,289 @@ def test_concurrent_call_next_allows_only_one_serving_token(
             )
 
             db.commit()
+
+# -------------------------------------------------------------------
+# Customer live queue tracking tests
+# -------------------------------------------------------------------
+
+
+def test_customer_token_tracking_returns_queue_position(db):
+    _, business = create_test_business(db)
+
+    _, session_queue = create_active_session_queue(
+        db,
+        business.id,
+    )
+
+    customer = Customer(
+        name="Tracking Customer",
+        email=f"{uuid4()}@example.com",
+    )
+
+    db.add(customer)
+    db.flush()
+
+    first_token = create_walk_in_token(
+        db,
+        business.id,
+        session_queue.id,
+        {"customer_name": "First Customer"},
+    )
+
+    customer_token = create_walk_in_token(
+        db,
+        business.id,
+        session_queue.id,
+        {"customer_name": customer.name},
+    )
+
+    customer_token.customer_id = customer.id
+    db.commit()
+
+    tracking = get_customer_token_tracking(
+        db,
+        customer.id,
+        customer_token.id,
+    )
+
+    assert tracking["token_number"] == 2
+    assert tracking["status"] == "waiting"
+    assert tracking["people_ahead"] == 1
+    assert tracking["currently_serving_token"] is None
+    assert tracking["waiting_count"] == 2
+    assert tracking["estimated_wait_minutes"] is None
+
+    assert first_token.status == "waiting"
+
+
+def test_customer_token_tracking_includes_serving_token_in_position(db):
+    _, business = create_test_business(db)
+
+    _, session_queue = create_active_session_queue(
+        db,
+        business.id,
+    )
+
+    customer = Customer(
+        name="Tracking Customer",
+        email=f"{uuid4()}@example.com",
+    )
+
+    db.add(customer)
+    db.flush()
+
+    first_token = create_walk_in_token(
+        db,
+        business.id,
+        session_queue.id,
+        {"customer_name": "First Customer"},
+    )
+
+    customer_token = create_walk_in_token(
+        db,
+        business.id,
+        session_queue.id,
+        {"customer_name": customer.name},
+    )
+
+    customer_token.customer_id = customer.id
+
+    serving_token = call_next_token(
+        db,
+        business.id,
+        session_queue.id,
+    )
+
+    tracking = get_customer_token_tracking(
+        db,
+        customer.id,
+        customer_token.id,
+    )
+
+    assert serving_token.id == first_token.id
+    assert tracking["token_number"] == 2
+    assert tracking["status"] == "waiting"
+    assert tracking["people_ahead"] == 1
+    assert tracking["currently_serving_token"] == 1
+    assert tracking["waiting_count"] == 1
+
+
+def test_customer_token_tracking_calculates_estimated_wait(db):
+    _, business = create_test_business(db)
+
+    _, session_queue = create_active_session_queue(
+        db,
+        business.id,
+    )
+
+    customer = Customer(
+        name="Tracking Customer",
+        email=f"{uuid4()}@example.com",
+    )
+
+    db.add(customer)
+    db.flush()
+
+    now = datetime.now(timezone.utc)
+
+    # Three completed tokens, each taking two minutes.
+    for token_number in range(1, 4):
+        token = create_walk_in_token(
+            db,
+            business.id,
+            session_queue.id,
+            {"customer_name": f"Completed Customer {token_number}"},
+        )
+
+        token.status = "completed"
+        token.called_at = now - timedelta(
+            minutes=20 - (token_number * 3)
+        )
+        token.completed_at = token.called_at + timedelta(minutes=2)
+
+    serving_token = create_walk_in_token(
+        db,
+        business.id,
+        session_queue.id,
+        {"customer_name": "Serving Customer"},
+    )
+
+    serving_token.status = "serving"
+    serving_token.called_at = now - timedelta(minutes=1)
+
+    customer_token = create_walk_in_token(
+        db,
+        business.id,
+        session_queue.id,
+        {"customer_name": customer.name},
+    )
+
+    customer_token.customer_id = customer.id
+
+    db.commit()
+
+    tracking = get_customer_token_tracking(
+        db,
+        customer.id,
+        customer_token.id,
+    )
+
+    assert tracking["status"] == "waiting"
+    assert tracking["people_ahead"] == 1
+    assert tracking["currently_serving_token"] == 4
+    assert tracking["waiting_count"] == 1
+    assert tracking["estimated_wait_minutes"] == 2
+
+
+def test_customer_token_tracking_returns_zero_for_serving_token(db):
+    _, business = create_test_business(db)
+
+    _, session_queue = create_active_session_queue(
+        db,
+        business.id,
+    )
+
+    customer = Customer(
+        name="Serving Customer",
+        email=f"{uuid4()}@example.com",
+    )
+
+    db.add(customer)
+    db.flush()
+
+    token = create_walk_in_token(
+        db,
+        business.id,
+        session_queue.id,
+        {"customer_name": customer.name},
+    )
+
+    token.customer_id = customer.id
+    token.status = "serving"
+    token.called_at = datetime.now(timezone.utc)
+
+    db.commit()
+
+    tracking = get_customer_token_tracking(
+        db,
+        customer.id,
+        token.id,
+    )
+
+    assert tracking["status"] == "serving"
+    assert tracking["people_ahead"] == 0
+    assert tracking["currently_serving_token"] == token.token_number
+    assert tracking["estimated_wait_minutes"] == 0
+
+
+def test_customer_cannot_track_another_customers_token(db):
+    _, business = create_test_business(db)
+
+    _, session_queue = create_active_session_queue(
+        db,
+        business.id,
+    )
+
+    first_customer = Customer(
+        name="First Customer",
+        email=f"{uuid4()}@example.com",
+    )
+
+    second_customer = Customer(
+        name="Second Customer",
+        email=f"{uuid4()}@example.com",
+    )
+
+    db.add_all([first_customer, second_customer])
+    db.flush()
+
+    token = create_walk_in_token(
+        db,
+        business.id,
+        session_queue.id,
+        {"customer_name": first_customer.name},
+    )
+
+    token.customer_id = first_customer.id
+    db.commit()
+
+    with pytest.raises(TokenNotFoundError):
+        get_customer_token_tracking(
+            db,
+            second_customer.id,
+            token.id,
+        )
+
+
+def test_customer_cannot_track_walk_in_token(db):
+    _, business = create_test_business(db)
+
+    _, session_queue = create_active_session_queue(
+        db,
+        business.id,
+    )
+
+    customer = Customer(
+        name="Tracking Customer",
+        email=f"{uuid4()}@example.com",
+    )
+
+    db.add(customer)
+    db.flush()
+
+    walk_in_token = create_walk_in_token(
+        db,
+        business.id,
+        session_queue.id,
+        {
+            "customer_name": "Walk In Customer",
+            "customer_phone": "03001234567",
+        },
+    )
+
+    with pytest.raises(TokenNotFoundError):
+        get_customer_token_tracking(
+            db,
+            customer.id,
+            walk_in_token.id,
+        )
