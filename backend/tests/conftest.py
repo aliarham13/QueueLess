@@ -3,6 +3,11 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
+from fastapi.testclient import TestClient
+
+from main import app
+from app.api.routes import customer_auth as customer_auth_routes
+from app.db.database import get_db
 
 from app.db.models.base import Base
 from app.db.models.user import (
@@ -82,3 +87,44 @@ def db(test_engine):
         session.close()
         transaction.rollback()
         connection.close()
+
+@pytest.fixture
+def customer_sent_emails(monkeypatch):
+    emails = []
+
+    def mock_send_verification_email(
+        recipient_email: str,
+        verification_url: str,
+    ) -> str:
+        emails.append({
+            "recipient_email": recipient_email,
+            "verification_url": verification_url,
+        })
+
+        return "test-customer-message-id"
+
+    monkeypatch.setattr(
+        customer_auth_routes,
+        "send_verification_email",
+        mock_send_verification_email,
+    )
+
+    return emails
+
+
+@pytest.fixture
+def customer_client(db, monkeypatch, customer_sent_emails):
+    def override_get_db():
+        yield db
+
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_db,
+        override_get_db,
+    )
+
+    try:
+        with TestClient(app) as test_client:
+            yield test_client
+    finally:
+        app.dependency_overrides.pop(get_db, None)
