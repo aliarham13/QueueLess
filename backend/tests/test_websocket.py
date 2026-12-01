@@ -1,3 +1,4 @@
+
 import asyncio
 import json
 from contextlib import contextmanager
@@ -599,15 +600,36 @@ def test_customer_websocket_rejects_invalid_customer_token(
 # ------------------------------------------------------------------
 
 
-def test_websocket_rejects_invalid_origin():
-    template_id = uuid4()
+@pytest.mark.parametrize(
+    "channel",
+    [
+        "business",
+        "public",
+        "customer",
+    ],
+)
+def test_websocket_rejects_invalid_origin(channel):
+    resource_id = uuid4()
+
+    paths = {
+        "business": (
+            "/api/v1/ws/business/"
+            f"session-queues/{resource_id}"
+        ),
+        "public": (
+            f"/api/v1/ws/public/queues/{resource_id}"
+        ),
+        "customer": (
+            f"/api/v1/ws/customer/tokens/{resource_id}"
+        ),
+    }
 
     with TestClient(app) as client:
         with pytest.raises(
             WebSocketDisconnect
         ) as error:
             with client.websocket_connect(
-                f"/api/v1/ws/public/queues/{template_id}",
+                paths[channel],
                 headers={
                     "origin": "https://untrusted.example",
                 },
@@ -641,7 +663,67 @@ def test_business_websocket_rejects_missing_authentication_message():
 
             assert error.value.code == 4401
 
+def test_customer_websocket_rejects_missing_authentication_message():
+    token_id = uuid4()
 
+    with TestClient(app) as client:
+        with client.websocket_connect(
+            f"/api/v1/ws/customer/tokens/{token_id}",
+            headers=_websocket_headers(),
+        ) as websocket:
+            websocket.send_json(
+                {
+                    "type": "invalid",
+                }
+            )
+
+            with pytest.raises(
+                WebSocketDisconnect
+            ) as error:
+                websocket.receive_json()
+
+            assert error.value.code == 4401
+
+@pytest.mark.parametrize(
+    "channel",
+    [
+        "business",
+        "customer",
+    ],
+)
+def test_authenticated_websocket_closes_when_authentication_times_out(
+    channel,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        websocket_routes,
+        "AUTH_TIMEOUT_SECONDS",
+        0.01,
+    )
+
+    resource_id = uuid4()
+
+    paths = {
+        "business": (
+            "/api/v1/ws/business/"
+            f"session-queues/{resource_id}"
+        ),
+        "customer": (
+            f"/api/v1/ws/customer/tokens/{resource_id}"
+        ),
+    }
+
+    with TestClient(app) as client:
+        with client.websocket_connect(
+            paths[channel],
+            headers=_websocket_headers(),
+        ) as websocket:
+            with pytest.raises(
+                WebSocketDisconnect
+            ) as error:
+                websocket.receive_json()
+
+            assert error.value.code == 4408
 # ------------------------------------------------------------------
 # Connection manager tests
 # ------------------------------------------------------------------
@@ -744,15 +826,28 @@ def test_token_notification_only_reaches_owning_customer():
         )
     )
 
+    # Both customers receive the queue-level update.
     assert customer_socket.messages == [
+        {
+            "type": "queue.updated",
+            "session_queue_id": str(session_queue_id),
+            "event": "token.called",
+        },
         {
             "type": "token.updated",
             "token_id": str(token_id),
             "event": "token.called",
-        }
+        },
     ]
 
-    assert another_customer_socket.messages == []
+    # Only the owner receives the private token update.
+    assert another_customer_socket.messages == [
+        {
+            "type": "queue.updated",
+            "session_queue_id": str(session_queue_id),
+            "event": "token.called",
+        }
+    ]
 
 
 def test_customer_receives_no_private_customer_information():
@@ -786,11 +881,21 @@ def test_customer_receives_no_private_customer_information():
 
     assert customer_socket.messages == [
         {
+            "type": "queue.updated",
+            "session_queue_id": str(session_queue_id),
+            "event": "token.completed",
+        },
+        {
             "type": "token.updated",
             "token_id": str(token_id),
             "event": "token.completed",
-        }
+        },
     ]
+
+    for message in customer_socket.messages:
+        assert "customer_name" not in message
+        assert "customer_phone" not in message
+        assert "customer_id" not in message
 
 
 def test_connection_manager_disconnects_all_customer_groups():
@@ -927,3 +1032,156 @@ def test_postgres_notification_reaches_independent_listeners(
     finally:
         for raw_connection, connection in raw_connections:
             raw_connection.close()
+
+# ------------------------------------------------------------------
+# WebSocket exception and message handling tests
+# ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        json.JSONDecodeError(
+            "Invalid JSON",
+            "{",
+            0,
+        ),
+        WebSocketDisconnect(code=1000),
+    ],
+)
+def test_receive_auth_token_handles_invalid_json_or_disconnect(error):
+    class BrokenAuthWebSocket:
+        async def receive_json(self):
+            raise error
+
+    result = asyncio.run(
+        websocket_routes._receive_auth_token(
+            BrokenAuthWebSocket()
+        )
+    )
+
+    assert result is None
+
+
+def test_websocket_responds_to_ping_with_pong():
+    class PingWebSocket:
+        def __init__(self):
+            self.messages = ["ping"]
+            self.responses = []
+
+        async def receive_text(self):
+            if self.messages:
+                return self.messages.pop(0)
+
+            raise WebSocketDisconnect(code=1000)
+
+        async def send_json(self, message):
+            self.responses.append(message)
+
+    websocket = PingWebSocket()
+
+    with pytest.raises(WebSocketDisconnect):
+        asyncio.run(
+            websocket_routes._receive_messages(websocket)
+        )
+
+    assert websocket.responses == [
+        {
+            "type": "pong",
+        }
+    ]
+
+
+def test_business_websocket_handles_unexpected_authentication_error(
+    monkeypatch,
+):
+    session_queue_id = uuid4()
+
+    def raise_unexpected_error(token):
+        raise RuntimeError("Unexpected authentication failure.")
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "decode_access_token",
+        raise_unexpected_error,
+    )
+
+    with TestClient(app) as client:
+        with client.websocket_connect(
+            (
+                "/api/v1/ws/business/"
+                f"session-queues/{session_queue_id}"
+            ),
+            headers=_websocket_headers(),
+        ) as websocket:
+            websocket.send_json(
+                {
+                    "type": "authenticate",
+                    "token": "valid-business-token",
+                }
+            )
+
+            with pytest.raises(WebSocketDisconnect) as error:
+                websocket.receive_json()
+
+            assert error.value.code == 1011
+
+
+def test_public_websocket_handles_unexpected_database_error(
+    monkeypatch,
+):
+    template_id = uuid4()
+
+    def raise_unexpected_error(query):
+        raise RuntimeError("Unexpected database failure.")
+
+    db = SimpleNamespace(
+        scalar=raise_unexpected_error,
+    )
+
+    _mock_session_local(
+        monkeypatch,
+        db,
+    )
+
+    with TestClient(app) as client:
+        with client.websocket_connect(
+            f"/api/v1/ws/public/queues/{template_id}",
+            headers=_websocket_headers(),
+        ) as websocket:
+            with pytest.raises(WebSocketDisconnect) as error:
+                websocket.receive_json()
+
+            assert error.value.code == 1011
+
+
+def test_customer_websocket_handles_unexpected_authentication_error(
+    monkeypatch,
+):
+    token_id = uuid4()
+
+    def raise_unexpected_error(token):
+        raise RuntimeError("Unexpected customer authentication failure.")
+
+    monkeypatch.setattr(
+        websocket_routes,
+        "get_customer_access_token_payload",
+        raise_unexpected_error,
+    )
+
+    with TestClient(app) as client:
+        with client.websocket_connect(
+            f"/api/v1/ws/customer/tokens/{token_id}",
+            headers=_websocket_headers(),
+        ) as websocket:
+            websocket.send_json(
+                {
+                    "type": "authenticate",
+                    "token": "valid-customer-token",
+                }
+            )
+
+            with pytest.raises(WebSocketDisconnect) as error:
+                websocket.receive_json()
+
+            assert error.value.code == 1011

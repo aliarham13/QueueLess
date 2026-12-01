@@ -119,6 +119,25 @@ def test_registration_endpoint_rejects_duplicate_email(
 
     assert len(sent_emails) == 1
 
+def test_registration_endpoint_rejects_invalid_full_name(
+    client,
+    monkeypatch,
+):
+    def mock_invalid_full_name(**kwargs):
+        raise auth_routes.InvalidFullNameError(
+            "Full name is invalid."
+        )
+
+    monkeypatch.setattr(
+        auth_routes,
+        "register_user",
+        mock_invalid_full_name,
+    )
+
+    response = register_test_user(client)
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Full name is invalid."
 
 def test_registration_endpoint_handles_email_delivery_failure(
     client,
@@ -304,6 +323,50 @@ def test_resend_verification_email(
 
     assert new_token_response.status_code == 200
 
+def test_resend_verification_handles_email_delivery_failure(
+    client,
+    db,
+    sent_emails,
+    monkeypatch,
+):
+    register_test_user(client)
+
+    email_token = db.scalar(
+        select(EmailVerificationToken)
+        .where(EmailVerificationToken.token_hash.is_not(None))
+        .order_by(EmailVerificationToken.created_at.desc())
+    )
+
+    assert email_token is not None
+
+    email_token.created_at = (
+        datetime.now(timezone.utc) - timedelta(minutes=2)
+    )
+
+    db.commit()
+
+    def mock_email_failure(**kwargs):
+        raise EmailDeliveryError(
+            "Unable to send verification email."
+        )
+
+    monkeypatch.setattr(
+        auth_routes,
+        "_send_verification_email",
+        mock_email_failure,
+    )
+
+    response = client.post(
+        "/api/v1/auth/resend-verification",
+        json={"email": "ali@example.com"},
+    )
+
+    assert response.status_code == 502
+
+    assert response.json()["detail"] == (
+        "Unable to send the verification email. "
+        "Please try again later."
+    )
 
 def test_resend_verification_observes_cooldown(
     client,

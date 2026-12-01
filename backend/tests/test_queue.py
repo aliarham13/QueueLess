@@ -1449,8 +1449,8 @@ def create_api_recurring_schedule(
             "timezone": "UTC",
             "effective_from": target_date.isoformat(),
             "days_of_week": [target_date.weekday()],
-            "start_time": "09:00:00",
-            "end_time": "17:00:00",
+            "start_time": "00:00:00",
+            "end_time": "23:59:59",
         },
         headers=headers,
     )
@@ -1491,8 +1491,8 @@ def test_queue_endpoints_reject_unauthenticated_requests(
                 "timezone": "UTC",
                 "effective_from": date.today().isoformat(),
                 "days_of_week": [date.today().weekday()],
-                "start_time": "09:00:00",
-                "end_time": "17:00:00",
+                "start_time": "00:00:00",
+                "end_time": "23:59:59",
             },
         ),
         queue_client.get(
@@ -1700,8 +1700,8 @@ def test_queue_schedule_api_rejects_invalid_configuration(
             "timezone": "Invalid/Timezone",
             "effective_from": date.today().isoformat(),
             "days_of_week": [date.today().weekday()],
-            "start_time": "09:00:00",
-            "end_time": "17:00:00",
+            "start_time": "00:00:00",
+            "end_time": "23:59:59",
         },
         headers=headers,
     )
@@ -2350,3 +2350,921 @@ def test_generate_upcoming_sessions_is_idempotent(db):
     assert first_run == 1
     assert second_run == 1
     assert len(sessions) == 1
+
+
+def test_public_queue_api_returns_scheduled_and_active_status(
+    queue_client,
+    db,
+):
+    user, _, password = create_authenticated_queue_business(
+        db,
+        "queue-public-api@example.com",
+    )
+
+    headers = authenticate_queue_user(
+        queue_client,
+        user.email,
+        password,
+    )
+
+    target_date = date.today()
+
+    # Use a full-day window so the public queue remains available
+    # regardless of the time at which the test runs.
+    response = queue_client.post(
+        "/api/v1/queues/schedules",
+        json={
+            "name": "Public Queue Schedule",
+            "schedule_type": "recurring",
+            "timezone": "UTC",
+            "effective_from": target_date.isoformat(),
+            "days_of_week": [target_date.weekday()],
+            "start_time": "00:00:00",
+            "end_time": "23:59:00",
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 201
+    schedule_id = response.json()["id"]
+
+    template = create_api_queue_template(
+        queue_client,
+        headers,
+        schedule_id,
+    )
+
+    template_id = template["id"]
+
+    # Before session generation, the public queue should expose
+    # the upcoming scheduled session.
+    response = queue_client.get(
+        f"/api/v1/queues/public/{template_id}",
+    )
+
+    assert response.status_code == 200
+    assert response.json()["business_name"] == "Queue Test Business"
+    assert response.json()["queue_name"] == "General Queue"
+    assert response.json()["status"] == "scheduled"
+    assert response.json()["is_accepting_customers"] is False
+    assert response.json()["waiting_count"] == 0
+
+    # Generate today's session.
+    response = queue_client.post(
+        (
+            f"/api/v1/queues/schedules/{schedule_id}"
+            "/sessions/generate"
+        ),
+        params={
+            "session_date": target_date.isoformat(),
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    session_id = response.json()["id"]
+
+    session_queues_response = queue_client.get(
+        f"/api/v1/queues/sessions/{session_id}/queues",
+        headers=headers,
+    )
+
+    assert session_queues_response.status_code == 200
+    session_queue_id = session_queues_response.json()[0]["id"]
+
+    # Both the session and its individual queue must be active
+    # before the public queue reports that it is accepting customers.
+    for path in [
+        f"/api/v1/queues/sessions/{session_id}/start",
+        f"/api/v1/queues/session-queues/{session_queue_id}/start",
+    ]:
+        response = queue_client.post(
+            path,
+            headers=headers,
+        )
+        assert response.status_code == 200
+
+    response = queue_client.get(
+        f"/api/v1/queues/public/{template_id}",
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "active"
+    assert response.json()["is_accepting_customers"] is True
+    assert response.json()["currently_serving_token"] is None
+    assert response.json()["waiting_count"] == 0
+
+
+def test_queue_schedule_lifecycle_api_endpoints(
+    queue_client,
+    db,
+):
+    user, _, password = create_authenticated_queue_business(
+        db,
+        "queue-schedule-lifecycle@example.com",
+    )
+
+    headers = authenticate_queue_user(
+        queue_client,
+        user.email,
+        password,
+    )
+
+    schedule = create_api_recurring_schedule(
+        queue_client,
+        headers,
+    )
+
+    schedule_id = schedule["id"]
+
+    # Deactivate schedule.
+    response = queue_client.post(
+        f"/api/v1/queues/schedules/{schedule_id}/deactivate",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["is_active"] is False
+
+    # Activate schedule.
+    response = queue_client.post(
+        f"/api/v1/queues/schedules/{schedule_id}/activate",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["is_active"] is True
+
+    # Revoke schedule.
+    response = queue_client.post(
+        f"/api/v1/queues/schedules/{schedule_id}/revoke",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["is_active"] is False
+    assert response.json()["revoked_at"] is not None
+
+    # Revocation is irreversible through the normal API.
+    response = queue_client.post(
+        f"/api/v1/queues/schedules/{schedule_id}/activate",
+        headers=headers,
+    )
+
+    assert response.status_code == 409
+
+
+def test_queue_session_cancel_api_endpoint(
+    queue_client,
+    db,
+):
+    user, _, password = create_authenticated_queue_business(
+        db,
+        "queue-session-cancel@example.com",
+    )
+
+    headers = authenticate_queue_user(
+        queue_client,
+        user.email,
+        password,
+    )
+
+    target_date = date.today()
+
+    schedule = create_api_recurring_schedule(
+        queue_client,
+        headers,
+        target_date,
+    )
+
+    create_api_queue_template(
+        queue_client,
+        headers,
+        schedule["id"],
+    )
+
+    response = queue_client.post(
+        (
+            f"/api/v1/queues/schedules/{schedule['id']}"
+            "/sessions/generate"
+        ),
+        params={
+            "session_date": target_date.isoformat(),
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    session_id = response.json()["id"]
+
+    response = queue_client.post(
+        f"/api/v1/queues/sessions/{session_id}/cancel",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "cancelled"
+
+
+def test_session_queue_get_end_and_cancel_api_endpoints(
+    queue_client,
+    db,
+):
+    user, _, password = create_authenticated_queue_business(
+        db,
+        "queue-session-queue-actions@example.com",
+    )
+
+    headers = authenticate_queue_user(
+        queue_client,
+        user.email,
+        password,
+    )
+
+    target_date = date.today()
+
+    schedule = create_api_recurring_schedule(
+        queue_client,
+        headers,
+        target_date,
+    )
+
+    first_template = create_api_queue_template(
+        queue_client,
+        headers,
+        schedule["id"],
+    )
+
+    # Create a second queue so we can test ending and cancelling
+    # independently within the same session.
+    response = queue_client.post(
+        f"/api/v1/queues/schedules/{schedule['id']}/templates",
+        json={
+            "name": "Priority Queue",
+            "description": "Priority customers",
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 201
+    second_template = response.json()
+
+    response = queue_client.post(
+        (
+            f"/api/v1/queues/schedules/{schedule['id']}"
+            "/sessions/generate"
+        ),
+        params={
+            "session_date": target_date.isoformat(),
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    session_id = response.json()["id"]
+
+    response = queue_client.get(
+        f"/api/v1/queues/sessions/{session_id}/queues",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    session_queues = response.json()
+    assert len(session_queues) == 2
+
+    queues_by_template = {
+        queue["queue_template_id"]: queue
+        for queue in session_queues
+    }
+
+    first_queue_id = queues_by_template[first_template["id"]]["id"]
+    second_queue_id = queues_by_template[second_template["id"]]["id"]
+
+    # Get an individual session queue.
+    response = queue_client.get(
+        f"/api/v1/queues/session-queues/{first_queue_id}",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == first_queue_id
+
+    # End the first queue.
+    response = queue_client.post(
+        f"/api/v1/queues/session-queues/{first_queue_id}/end",
+        json={
+            "reason": "Staff unavailable",
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "ended"
+    assert response.json()["ended_reason"] == "Staff unavailable"
+
+    # Cancel the second queue while it is still scheduled.
+    response = queue_client.post(
+        f"/api/v1/queues/session-queues/{second_queue_id}/cancel",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "cancelled"
+
+
+def test_generate_queue_session_api_rejects_missing_or_unscheduled_date(
+    queue_client,
+    db,
+):
+    user, _, password = create_authenticated_queue_business(
+        db,
+        "queue-generation-validation@example.com",
+    )
+
+    headers = authenticate_queue_user(
+        queue_client,
+        user.email,
+        password,
+    )
+
+    target_date = date.today()
+
+    schedule = create_api_recurring_schedule(
+        queue_client,
+        headers,
+        target_date,
+    )
+
+    create_api_queue_template(
+        queue_client,
+        headers,
+        schedule["id"],
+    )
+
+    endpoint = (
+        f"/api/v1/queues/schedules/{schedule['id']}"
+        "/sessions/generate"
+    )
+
+    # The required session_date query parameter is missing.
+    response = queue_client.post(
+        endpoint,
+        headers=headers,
+    )
+
+    assert response.status_code == 422
+
+    # Tomorrow is not included in this schedule's weekdays.
+    unscheduled_date = target_date + timedelta(days=1)
+
+    response = queue_client.post(
+        endpoint,
+        params={
+            "session_date": unscheduled_date.isoformat(),
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 404
+
+
+def test_queue_api_returns_404_for_nonexistent_resources(
+    queue_client,
+    db,
+):
+    user, _, password = create_authenticated_queue_business(
+        db,
+        "queue-missing-resources@example.com",
+    )
+
+    headers = authenticate_queue_user(
+        queue_client,
+        user.email,
+        password,
+    )
+
+    missing_id = str(uuid4())
+
+    paths = [
+        f"/api/v1/queues/schedules/{missing_id}",
+        f"/api/v1/queues/templates/{missing_id}",
+        f"/api/v1/queues/sessions/{missing_id}",
+        f"/api/v1/queues/sessions/{missing_id}/queues",
+        f"/api/v1/queues/session-queues/{missing_id}",
+        f"/api/v1/queues/public/{missing_id}",
+    ]
+
+    for path in paths:
+        response = queue_client.get(
+            path,
+            headers=headers if "/public/" not in path else None,
+        )
+
+        assert response.status_code == 404, (
+            f"Expected 404 for {path}, "
+            f"received {response.status_code}: {response.text}"
+        )
+
+def test_list_queue_sessions_api_filters_by_schedule(
+    queue_client,
+    db,
+):
+    user, _, password = create_authenticated_queue_business(
+        db,
+        "queue-session-filter@example.com",
+    )
+
+    headers = authenticate_queue_user(
+        queue_client,
+        user.email,
+        password,
+    )
+
+    today = date.today()
+    tomorrow = today + timedelta(days=1)
+
+    first_schedule = create_api_recurring_schedule(
+        queue_client,
+        headers,
+        today,
+    )
+
+    second_schedule = create_api_recurring_schedule(
+        queue_client,
+        headers,
+        tomorrow,
+    )
+
+    for schedule in [first_schedule, second_schedule]:
+        create_api_queue_template(
+            queue_client,
+            headers,
+            schedule["id"],
+        )
+
+        response = queue_client.post(
+            (
+                f"/api/v1/queues/schedules/{schedule['id']}"
+                "/sessions/generate"
+            ),
+            params={
+                "session_date": (
+                    today.isoformat()
+                    if schedule["id"] == first_schedule["id"]
+                    else tomorrow.isoformat()
+                ),
+            },
+            headers=headers,
+        )
+
+        assert response.status_code == 200
+
+    response = queue_client.get(
+        "/api/v1/queues/sessions",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 2
+
+    response = queue_client.get(
+        "/api/v1/queues/sessions",
+        params={
+            "schedule_id": first_schedule["id"],
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["schedule_id"] == first_schedule["id"]
+
+    response = queue_client.get(
+        "/api/v1/queues/sessions",
+        params={
+            "schedule_id": second_schedule["id"],
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["schedule_id"] == second_schedule["id"]
+
+
+def test_public_queue_api_returns_paused_status(
+    queue_client,
+    db,
+):
+    user, _, password = create_authenticated_queue_business(
+        db,
+        "queue-public-paused@example.com",
+    )
+
+    headers = authenticate_queue_user(
+        queue_client,
+        user.email,
+        password,
+    )
+
+    target_date = date.today()
+
+    schedule = create_api_recurring_schedule(
+        queue_client,
+        headers,
+        target_date,
+    )
+
+    template = create_api_queue_template(
+        queue_client,
+        headers,
+        schedule["id"],
+    )
+
+    response = queue_client.post(
+        (
+            f"/api/v1/queues/schedules/{schedule['id']}"
+            "/sessions/generate"
+        ),
+        params={
+            "session_date": target_date.isoformat(),
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    session_id = response.json()["id"]
+
+    response = queue_client.get(
+        f"/api/v1/queues/sessions/{session_id}/queues",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    session_queue_id = response.json()[0]["id"]
+
+    now = datetime.now(timezone.utc)
+
+    starts_at = (now - timedelta(hours=1)).isoformat()
+    ends_at = (now + timedelta(hours=2)).isoformat()
+
+    response = queue_client.patch(
+        f"/api/v1/queues/sessions/{session_id}",
+        json={
+            "starts_at": starts_at,
+            "ends_at": ends_at,
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    response = queue_client.patch(
+        f"/api/v1/queues/session-queues/{session_queue_id}",
+        json={
+            "starts_at": starts_at,
+            "ends_at": ends_at,
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    # Start both the session and individual queue.
+    response = queue_client.post(
+        f"/api/v1/queues/sessions/{session_id}/start",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    response = queue_client.post(
+        f"/api/v1/queues/session-queues/{session_queue_id}/start",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    # Pausing the session should pause the public queue.
+    response = queue_client.post(
+        f"/api/v1/queues/sessions/{session_id}/pause",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    response = queue_client.get(
+        f"/api/v1/queues/public/{template['id']}",
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "paused"
+    assert response.json()["is_accepting_customers"] is False
+
+    # Resume the session and pause only the individual queue.
+    response = queue_client.post(
+        f"/api/v1/queues/sessions/{session_id}/resume",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    response = queue_client.post(
+        f"/api/v1/queues/session-queues/{session_queue_id}/pause",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    response = queue_client.get(
+        f"/api/v1/queues/public/{template['id']}",
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "paused"
+    assert response.json()["is_accepting_customers"] is False
+
+
+def test_public_queue_api_hides_deactivated_and_revoked_resources(
+    queue_client,
+    db,
+):
+    user, _, password = create_authenticated_queue_business(
+        db,
+        "queue-public-lifecycle@example.com",
+    )
+
+    headers = authenticate_queue_user(
+        queue_client,
+        user.email,
+        password,
+    )
+
+    schedule = create_api_recurring_schedule(
+        queue_client,
+        headers,
+    )
+
+    template = create_api_queue_template(
+        queue_client,
+        headers,
+        schedule["id"],
+    )
+
+    public_url = f"/api/v1/queues/public/{template['id']}"
+
+    # A deactivated template is no longer publicly accessible.
+    response = queue_client.post(
+        f"/api/v1/queues/templates/{template['id']}/deactivate",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    response = queue_client.get(public_url)
+
+    assert response.status_code == 404
+
+    # Reactivate and then permanently revoke the template.
+    response = queue_client.post(
+        f"/api/v1/queues/templates/{template['id']}/activate",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    response = queue_client.post(
+        f"/api/v1/queues/templates/{template['id']}/revoke",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    response = queue_client.get(public_url)
+
+    assert response.status_code == 404
+
+    # A revoked schedule must also hide its public queues.
+    second_schedule = create_api_recurring_schedule(
+        queue_client,
+        headers,
+    )
+
+    second_template = create_api_queue_template(
+        queue_client,
+        headers,
+        second_schedule["id"],
+    )
+
+    response = queue_client.post(
+        f"/api/v1/queues/schedules/{second_schedule['id']}/deactivate",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    response = queue_client.get(
+        f"/api/v1/queues/public/{second_template['id']}",
+    )
+
+    assert response.status_code == 404
+
+    response = queue_client.post(
+        f"/api/v1/queues/schedules/{second_schedule['id']}/activate",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    response = queue_client.post(
+        f"/api/v1/queues/schedules/{second_schedule['id']}/revoke",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+
+    response = queue_client.get(
+        f"/api/v1/queues/public/{second_template['id']}",
+    )
+
+    assert response.status_code == 404
+
+
+def test_queue_api_returns_404_for_missing_resources_on_write_operations(
+    queue_client,
+    db,
+):
+    user, _, password = create_authenticated_queue_business(
+        db,
+        "queue-missing-write-resources@example.com",
+    )
+
+    headers = authenticate_queue_user(
+        queue_client,
+        user.email,
+        password,
+    )
+
+    missing_id = str(uuid4())
+
+    requests = [
+        (
+            "patch",
+            f"/schedules/{missing_id}",
+            {"json": {"name": "Updated Schedule"}},
+        ),
+        (
+            "post",
+            f"/schedules/{missing_id}/deactivate",
+            {},
+        ),
+        (
+            "post",
+            f"/schedules/{missing_id}/activate",
+            {},
+        ),
+        (
+            "post",
+            f"/schedules/{missing_id}/revoke",
+            {},
+        ),
+        (
+            "post",
+            f"/schedules/{missing_id}/templates",
+            {"json": {"name": "Missing Queue"}},
+        ),
+        (
+            "get",
+            f"/schedules/{missing_id}/templates",
+            {},
+        ),
+        (
+            "post",
+            f"/schedules/{missing_id}/sessions/generate",
+            {"params": {"session_date": date.today().isoformat()}},
+        ),
+        (
+            "patch",
+            f"/templates/{missing_id}",
+            {"json": {"name": "Updated Template"}},
+        ),
+        (
+            "post",
+            f"/templates/{missing_id}/deactivate",
+            {},
+        ),
+        (
+            "post",
+            f"/templates/{missing_id}/activate",
+            {},
+        ),
+        (
+            "post",
+            f"/templates/{missing_id}/revoke",
+            {},
+        ),
+        (
+            "patch",
+            f"/sessions/{missing_id}",
+            {
+                "json": {
+                    "starts_at": datetime.now(timezone.utc).isoformat(),
+                },
+            },
+        ),
+        (
+            "get",
+            f"/sessions/{missing_id}/queues",
+            {},
+        ),
+        (
+            "post",
+            f"/sessions/{missing_id}/start",
+            {},
+        ),
+        (
+            "post",
+            f"/sessions/{missing_id}/pause",
+            {},
+        ),
+        (
+            "post",
+            f"/sessions/{missing_id}/resume",
+            {},
+        ),
+        (
+            "post",
+            f"/sessions/{missing_id}/complete",
+            {},
+        ),
+        (
+            "post",
+            f"/sessions/{missing_id}/end",
+            {"json": {"reason": "Test closure"}},
+        ),
+        (
+            "post",
+            f"/sessions/{missing_id}/cancel",
+            {},
+        ),
+        (
+            "patch",
+            f"/session-queues/{missing_id}",
+            {"json": {"name": "Updated Queue"}},
+        ),
+        (
+            "post",
+            f"/session-queues/{missing_id}/start",
+            {},
+        ),
+        (
+            "post",
+            f"/session-queues/{missing_id}/pause",
+            {},
+        ),
+        (
+            "post",
+            f"/session-queues/{missing_id}/resume",
+            {},
+        ),
+        (
+            "post",
+            f"/session-queues/{missing_id}/complete",
+            {},
+        ),
+        (
+            "post",
+            f"/session-queues/{missing_id}/end",
+            {"json": {"reason": "Test closure"}},
+        ),
+        (
+            "post",
+            f"/session-queues/{missing_id}/cancel",
+            {},
+        ),
+    ]
+
+    for method, path, kwargs in requests:
+        response = getattr(queue_client, method)(
+            f"/api/v1/queues{path}",
+            headers=headers,
+            **kwargs,
+        )
+
+        assert response.status_code == 404, (
+            f"Expected 404 for {method.upper()} {path}, "
+            f"received {response.status_code}: {response.text}"
+        )
+
+def test_handle_queue_error_reraises_unexpected_exception():
+    from app.api.routes import queue as queue_routes
+
+    error = RuntimeError("Unexpected queue service error.")
+
+    with pytest.raises(RuntimeError) as exc_info:
+        queue_routes._handle_queue_error(error)
+
+    assert exc_info.value is error

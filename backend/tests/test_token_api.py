@@ -11,7 +11,10 @@ from app.db.models.user import User
 from app.services.password import hash_password
 from main import app
 from settings import settings
-
+from app.api.dependencies import get_current_customer
+from app.db.models.customer import Customer
+from urllib.parse import parse_qs, urlparse
+from app.api.routes import token as token_routes
 
 @pytest.fixture
 def token_client(db, monkeypatch):
@@ -92,13 +95,17 @@ def create_active_api_queue(client, headers):
             "timezone": "UTC",
             "effective_from": target_date.isoformat(),
             "days_of_week": [target_date.weekday()],
-            "start_time": "09:00:00",
-            "end_time": "17:00:00",
+            "start_time": "00:00:00",
+            "end_time": "23:59:59",
         },
         headers=headers,
     )
 
     assert response.status_code == 201
+
+    template_id = response.json()["id"]
+
+    # Generate today's session.
 
     schedule_id = response.json()["id"]
 
@@ -113,6 +120,8 @@ def create_active_api_queue(client, headers):
     )
 
     assert response.status_code == 201
+
+    template_id = response.json()["id"]
 
     # Generate today's session.
     response = client.post(
@@ -160,6 +169,7 @@ def create_active_api_queue(client, headers):
     return {
         "session_id": session_id,
         "session_queue_id": session_queue_id,
+        "template_id": template_id,
     }
 
 
@@ -950,3 +960,882 @@ def test_business_cannot_access_another_business_tokens(
     )
 
     assert response.status_code == 404
+
+
+# -------------------------------------------------------------------
+# Customer token API tests
+# -------------------------------------------------------------------
+
+
+@pytest.fixture
+def customer_token_client(token_client, monkeypatch):
+    def authenticate(customer):
+        monkeypatch.setitem(
+            app.dependency_overrides,
+            get_current_customer,
+            lambda: customer,
+        )
+
+    return token_client, authenticate
+
+
+def create_token_api_customer(
+    db,
+    name,
+    email,
+):
+    customer = Customer(
+        name=name,
+        email=email,
+        phone_number=None,
+        phone_verified_at=None,
+    )
+
+    db.add(customer)
+    db.flush()
+
+    return customer
+
+
+def join_public_queue(
+    client,
+    template_id,
+):
+    return client.post(
+        f"/api/v1/queues/public/{template_id}/join",
+    )
+
+
+def test_customer_token_endpoints_reject_unauthenticated_requests(
+    token_client,
+):
+    template_id = "00000000-0000-0000-0000-000000000001"
+    token_id = "00000000-0000-0000-0000-000000000002"
+
+    responses = [
+        token_client.post(
+            f"/api/v1/queues/public/{template_id}/join",
+        ),
+        token_client.get(
+            "/api/v1/queues/customer/tokens",
+        ),
+        token_client.get(
+            f"/api/v1/queues/customer/tokens/{token_id}",
+        ),
+        token_client.post(
+            f"/api/v1/queues/customer/tokens/{token_id}/cancel",
+        ),
+        token_client.get(
+            f"/api/v1/queues/customer/tokens/{token_id}/tracking",
+        ),
+    ]
+
+    assert all(
+        response.status_code == 401
+        for response in responses
+    )
+
+
+def test_customer_can_join_public_queue(
+    customer_token_client,
+    db,
+):
+    client, authenticate = customer_token_client
+
+    user, _, password = create_authenticated_token_business(
+        db,
+        "customer-join-business@example.com",
+    )
+
+    business_headers = authenticate_token_user(
+        client,
+        user.email,
+        password,
+    )
+
+    queue = create_active_api_queue(
+        client,
+        business_headers,
+    )
+
+    customer = create_token_api_customer(
+        db,
+        "Queue Customer",
+        "customer-join@example.com",
+    )
+
+    authenticate(customer)
+
+    response = join_public_queue(
+        client,
+        queue["template_id"],
+    )
+
+    assert response.status_code == 201, response.text
+
+    token = response.json()
+
+    assert token["session_queue_id"] == queue["session_queue_id"]
+    assert token["customer_name"] == customer.name
+    assert token["token_number"] == 1
+    assert token["status"] == "waiting"
+    assert token["customer_phone"] is None
+
+
+def test_customer_cannot_join_public_queue_twice(
+    customer_token_client,
+    db,
+):
+    client, authenticate = customer_token_client
+
+    user, _, password = create_authenticated_token_business(
+        db,
+        "customer-duplicate-join-business@example.com",
+    )
+
+    business_headers = authenticate_token_user(
+        client,
+        user.email,
+        password,
+    )
+
+    queue = create_active_api_queue(
+        client,
+        business_headers,
+    )
+
+    customer = create_token_api_customer(
+        db,
+        "Duplicate Join Customer",
+        "customer-duplicate-join@example.com",
+    )
+
+    authenticate(customer)
+
+    first_response = join_public_queue(
+        client,
+        queue["template_id"],
+    )
+
+    assert first_response.status_code == 201
+
+    second_response = join_public_queue(
+        client,
+        queue["template_id"],
+    )
+
+    assert second_response.status_code == 409
+
+
+def test_customer_can_list_own_tokens_with_pagination(
+    customer_token_client,
+    db,
+):
+    client, authenticate = customer_token_client
+
+    user, _, password = create_authenticated_token_business(
+        db,
+        "customer-list-business@example.com",
+    )
+
+    business_headers = authenticate_token_user(
+        client,
+        user.email,
+        password,
+    )
+
+    first_queue = create_active_api_queue(
+        client,
+        business_headers,
+    )
+
+    second_queue = create_active_api_queue(
+        client,
+        business_headers,
+    )
+
+    customer = create_token_api_customer(
+        db,
+        "List Customer",
+        "customer-list@example.com",
+    )
+
+    authenticate(customer)
+
+    first_response = join_public_queue(
+        client,
+        first_queue["template_id"],
+    )
+
+    second_response = join_public_queue(
+        client,
+        second_queue["template_id"],
+    )
+
+    assert first_response.status_code == 201
+    assert second_response.status_code == 201
+
+    first_token_id = first_response.json()["id"]
+    second_token_id = second_response.json()["id"]
+
+    response = client.get(
+        "/api/v1/queues/customer/tokens?limit=1&offset=0",
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+
+    first_page_id = response.json()[0]["id"]
+
+    response = client.get(
+        "/api/v1/queues/customer/tokens?limit=1&offset=1",
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+
+    second_page_id = response.json()[0]["id"]
+
+    assert {first_page_id, second_page_id} == {
+        first_token_id,
+        second_token_id,
+    }
+
+    response = client.get(
+        "/api/v1/queues/customer/tokens?limit=0",
+    )
+
+    assert response.status_code == 422
+
+    response = client.get(
+        "/api/v1/queues/customer/tokens?limit=101",
+    )
+
+    assert response.status_code == 422
+
+    response = client.get(
+        "/api/v1/queues/customer/tokens?offset=-1",
+    )
+
+    assert response.status_code == 422
+
+
+def test_customer_can_get_own_token(
+    customer_token_client,
+    db,
+):
+    client, authenticate = customer_token_client
+
+    user, _, password = create_authenticated_token_business(
+        db,
+        "customer-get-business@example.com",
+    )
+
+    business_headers = authenticate_token_user(
+        client,
+        user.email,
+        password,
+    )
+
+    queue = create_active_api_queue(
+        client,
+        business_headers,
+    )
+
+    customer = create_token_api_customer(
+        db,
+        "Get Token Customer",
+        "customer-get@example.com",
+    )
+
+    authenticate(customer)
+
+    created_response = join_public_queue(
+        client,
+        queue["template_id"],
+    )
+
+    assert created_response.status_code == 201
+
+    token_id = created_response.json()["id"]
+
+    response = client.get(
+        f"/api/v1/queues/customer/tokens/{token_id}",
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == token_id
+
+
+
+def test_customer_cannot_get_another_customers_token(
+    customer_token_client,
+    db,
+):
+    client, authenticate = customer_token_client
+
+    user, _, password = create_authenticated_token_business(
+        db,
+        "customer-get-owner-business@example.com",
+    )
+
+    business_headers = authenticate_token_user(
+        client,
+        user.email,
+        password,
+    )
+
+    queue = create_active_api_queue(
+        client,
+        business_headers,
+    )
+
+    first_customer = create_token_api_customer(
+        db,
+        "First Customer",
+        "customer-get-owner@example.com",
+    )
+
+    authenticate(first_customer)
+
+    created_response = join_public_queue(
+        client,
+        queue["template_id"],
+    )
+
+    assert created_response.status_code == 201
+
+    token_id = created_response.json()["id"]
+
+    second_customer = create_token_api_customer(
+        db,
+        "Second Customer",
+        "customer-get-other@example.com",
+    )
+
+    authenticate(second_customer)
+
+    response = client.get(
+        f"/api/v1/queues/customer/tokens/{token_id}",
+    )
+
+    assert response.status_code == 404
+
+
+def test_customer_can_cancel_own_token(
+    customer_token_client,
+    db,
+):
+    client, authenticate = customer_token_client
+
+    user, _, password = create_authenticated_token_business(
+        db,
+        "customer-cancel-business@example.com",
+    )
+
+    business_headers = authenticate_token_user(
+        client,
+        user.email,
+        password,
+    )
+
+    queue = create_active_api_queue(
+        client,
+        business_headers,
+    )
+
+    customer = create_token_api_customer(
+        db,
+        "Cancel Customer",
+        "customer-cancel@example.com",
+    )
+
+    authenticate(customer)
+
+    created_response = join_public_queue(
+        client,
+        queue["template_id"],
+    )
+
+    assert created_response.status_code == 201
+
+    token_id = created_response.json()["id"]
+
+    response = client.post(
+        f"/api/v1/queues/customer/tokens/{token_id}/cancel",
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == token_id
+    assert response.json()["status"] == "cancelled"
+
+    response = client.post(
+        f"/api/v1/queues/customer/tokens/{token_id}/cancel",
+    )
+
+    assert response.status_code == 409
+
+
+def test_customer_cannot_cancel_another_customers_token(
+    customer_token_client,
+    db,
+):
+    client, authenticate = customer_token_client
+
+    user, _, password = create_authenticated_token_business(
+        db,
+        "customer-cancel-owner-business@example.com",
+    )
+
+    business_headers = authenticate_token_user(
+        client,
+        user.email,
+        password,
+    )
+
+    queue = create_active_api_queue(
+        client,
+        business_headers,
+    )
+
+    first_customer = create_token_api_customer(
+        db,
+        "First Cancel Customer",
+        "customer-cancel-owner@example.com",
+    )
+
+    authenticate(first_customer)
+
+    created_response = join_public_queue(
+        client,
+        queue["template_id"],
+    )
+
+    assert created_response.status_code == 201
+
+    token_id = created_response.json()["id"]
+
+    second_customer = create_token_api_customer(
+        db,
+        "Second Cancel Customer",
+        "customer-cancel-other@example.com",
+    )
+
+    authenticate(second_customer)
+
+    response = client.post(
+        f"/api/v1/queues/customer/tokens/{token_id}/cancel",
+    )
+
+    assert response.status_code == 404
+
+
+def test_customer_can_track_own_token(
+    customer_token_client,
+    db,
+):
+    client, authenticate = customer_token_client
+
+    user, _, password = create_authenticated_token_business(
+        db,
+        "customer-tracking-business@example.com",
+    )
+
+    business_headers = authenticate_token_user(
+        client,
+        user.email,
+        password,
+    )
+
+    queue = create_active_api_queue(
+        client,
+        business_headers,
+    )
+
+    customer = create_token_api_customer(
+        db,
+        "Tracking Customer",
+        "customer-tracking@example.com",
+    )
+
+    authenticate(customer)
+
+    created_response = join_public_queue(
+        client,
+        queue["template_id"],
+    )
+
+    assert created_response.status_code == 201
+
+    token_id = created_response.json()["id"]
+
+    response = client.get(
+        f"/api/v1/queues/customer/tokens/{token_id}/tracking",
+    )
+
+    assert response.status_code == 200
+
+    tracking = response.json()
+
+    assert tracking["token_number"] == 1
+    assert tracking["status"] == "waiting"
+    assert tracking["people_ahead"] == 0
+    assert tracking["estimated_wait_minutes"] >= 0
+
+
+def test_customer_cannot_track_another_customers_token(
+    customer_token_client,
+    db,
+):
+    client, authenticate = customer_token_client
+
+    user, _, password = create_authenticated_token_business(
+        db,
+        "customer-tracking-owner-business@example.com",
+    )
+
+    business_headers = authenticate_token_user(
+        client,
+        user.email,
+        password,
+    )
+
+    queue = create_active_api_queue(
+        client,
+        business_headers,
+    )
+
+    first_customer = create_token_api_customer(
+        db,
+        "First Tracking Customer",
+        "customer-tracking-owner@example.com",
+    )
+
+    authenticate(first_customer)
+
+    created_response = join_public_queue(
+        client,
+        queue["template_id"],
+    )
+
+    assert created_response.status_code == 201
+
+    token_id = created_response.json()["id"]
+
+    second_customer = create_token_api_customer(
+        db,
+        "Second Tracking Customer",
+        "customer-tracking-other@example.com",
+    )
+
+    authenticate(second_customer)
+
+    response = client.get(
+        f"/api/v1/queues/customer/tokens/{token_id}/tracking",
+    )
+
+    assert response.status_code == 404
+
+
+def authenticate_api_customer(
+    client,
+    customer_sent_emails,
+    name,
+    email,
+):
+    # Request email verification.
+    response = client.post(
+        "/api/v1/customers/auth/email/request",
+        json={
+            "name": name,
+            "email": email,
+        },
+    )
+
+    assert response.status_code == 200
+
+    # Find the verification email.
+    verification_email = next(
+        email_data
+        for email_data in customer_sent_emails
+        if email_data["recipient_email"] == email
+    )
+
+    # Extract the verification token.
+    parsed_url = urlparse(
+        verification_email["verification_url"]
+    )
+
+    verification_token = parse_qs(
+        parsed_url.query
+    )["token"][0]
+
+    # Verify customer email and create a session.
+    response = client.post(
+        "/api/v1/customers/auth/email/verify",
+        json={
+            "token": verification_token,
+        },
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    return {
+        "Authorization": (
+            f"Bearer {data['access_token']}"
+        ),
+    }, data["customer"]["id"]
+
+
+def test_customer_can_join_and_access_queue_with_real_authentication(
+    token_client,
+    db,
+    customer_sent_emails,
+):
+    # Create a business and active queue.
+    user, _, password = create_authenticated_token_business(
+        db,
+        "real-customer-queue@example.com",
+    )
+
+    business_headers = authenticate_token_user(
+        token_client,
+        user.email,
+        password,
+    )
+
+    queue = create_active_api_queue(
+        token_client,
+        business_headers,
+    )
+
+    # Authenticate customer through real email verification.
+    customer_headers, customer_id = authenticate_api_customer(
+        token_client,
+        customer_sent_emails,
+        "Real Customer",
+        "real-customer@example.com",
+    )
+
+    # Join the public queue.
+    response = token_client.post(
+        (
+            f"/api/v1/queues/public/{queue['template_id']}"
+            "/join"
+        ),
+        headers=customer_headers,
+    )
+
+    assert response.status_code == 201
+
+    token_id = response.json()["id"]
+
+    # List customer's tokens.
+    response = token_client.get(
+        "/api/v1/queues/customer/tokens",
+        headers=customer_headers,
+    )
+
+    assert response.status_code == 200
+
+    tokens = response.json()
+
+    assert len(tokens) == 1
+    assert tokens[0]["id"] == token_id
+    assert tokens[0]["status"] == "waiting"
+
+    # Retrieve the customer's token.
+    response = token_client.get(
+        f"/api/v1/queues/customer/tokens/{token_id}",
+        headers=customer_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == token_id
+
+    # Track the customer's token.
+    response = token_client.get(
+        (
+            f"/api/v1/queues/customer/tokens/{token_id}"
+            "/tracking"
+        ),
+        headers=customer_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["token_number"] == 1
+    assert response.json()["status"] == "waiting"
+
+def test_customer_cannot_access_another_customers_token_with_real_authentication(
+    token_client,
+    db,
+    customer_sent_emails,
+):
+    # Create an active queue.
+    user, _, password = create_authenticated_token_business(
+        db,
+        "customer-isolation-business@example.com",
+    )
+
+    business_headers = authenticate_token_user(
+        token_client,
+        user.email,
+        password,
+    )
+
+    queue = create_active_api_queue(
+        token_client,
+        business_headers,
+    )
+
+    # Authenticate first customer.
+    first_headers, _ = authenticate_api_customer(
+        token_client,
+        customer_sent_emails,
+        "First Customer",
+        "first-real-customer@example.com",
+    )
+
+    # First customer joins the queue.
+    response = token_client.post(
+        (
+            f"/api/v1/queues/public/{queue['template_id']}"
+            "/join"
+        ),
+        headers=first_headers,
+    )
+
+    assert response.status_code == 201
+
+    token_id = response.json()["id"]
+
+    # Authenticate another customer.
+    second_headers, _ = authenticate_api_customer(
+        token_client,
+        customer_sent_emails,
+        "Second Customer",
+        "second-real-customer@example.com",
+    )
+
+    # Second customer cannot retrieve the first customer's token.
+    response = token_client.get(
+        f"/api/v1/queues/customer/tokens/{token_id}",
+        headers=second_headers,
+    )
+
+    assert response.status_code == 404
+
+    # Second customer cannot cancel the first customer's token.
+    response = token_client.post(
+        (
+            f"/api/v1/queues/customer/tokens/{token_id}"
+            "/cancel"
+        ),
+        headers=second_headers,
+    )
+
+    assert response.status_code == 404
+
+    # Second customer cannot track the first customer's token.
+    response = token_client.get(
+        (
+            f"/api/v1/queues/customer/tokens/{token_id}"
+            "/tracking"
+        ),
+        headers=second_headers,
+    )
+
+    assert response.status_code == 404
+
+def test_customer_can_cancel_own_token_with_real_authentication(
+    token_client,
+    db,
+    customer_sent_emails,
+):
+    user, _, password = create_authenticated_token_business(
+        db,
+        "customer-cancel-business@example.com",
+    )
+
+    business_headers = authenticate_token_user(
+        token_client,
+        user.email,
+        password,
+    )
+
+    queue = create_active_api_queue(
+        token_client,
+        business_headers,
+    )
+
+    customer_headers, _ = authenticate_api_customer(
+        token_client,
+        customer_sent_emails,
+        "Cancel Customer",
+        "cancel-real-customer@example.com",
+    )
+
+    response = token_client.post(
+        (
+            f"/api/v1/queues/public/{queue['template_id']}"
+            "/join"
+        ),
+        headers=customer_headers,
+    )
+
+    assert response.status_code == 201
+
+    token_id = response.json()["id"]
+
+    response = token_client.post(
+        f"/api/v1/queues/customer/tokens/{token_id}/cancel",
+        headers=customer_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "cancelled"
+
+def test_customer_cannot_access_tokens_after_logout(
+    token_client,
+    customer_sent_emails,
+):
+    customer_headers, _ = authenticate_api_customer(
+        token_client,
+        customer_sent_emails,
+        "Logout Customer",
+        "logout-real-customer@example.com",
+    )
+
+    # Confirm access before logout.
+    response = token_client.get(
+        "/api/v1/queues/customer/tokens",
+        headers=customer_headers,
+    )
+
+    assert response.status_code == 200
+
+    # Revoke the current customer session.
+    response = token_client.post(
+        "/api/v1/customers/auth/logout",
+        headers=customer_headers,
+    )
+
+    assert response.status_code == 200
+
+    # The same access token must no longer work.
+    response = token_client.get(
+        "/api/v1/queues/customer/tokens",
+        headers=customer_headers,
+    )
+
+    assert response.status_code == 401
+
+def test_handle_token_error_reraises_unexpected_exception():
+    error = RuntimeError("Unexpected token service error.")
+
+    with pytest.raises(RuntimeError) as exc_info:
+        token_routes._handle_token_error(error)
+
+    assert exc_info.value is error

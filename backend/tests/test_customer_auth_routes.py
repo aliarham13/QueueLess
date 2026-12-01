@@ -388,6 +388,33 @@ def test_customer_refresh_rejects_missing_cookie(
 
     assert response.status_code == 401
 
+def test_customer_refresh_rejects_invalid_cookie_and_deletes_it(
+    customer_client,
+):
+    customer_client.cookies.set(
+        "queueless_customer_refresh_token",
+        "invalid-customer-refresh-token",
+        path="/api/v1/customers/auth",
+    )
+
+    response = customer_client.post(
+        "/api/v1/customers/auth/refresh",
+        headers={
+            "Origin": "http://localhost:3000",
+            "X-Requested-With": "XMLHttpRequest",
+        },
+    )
+
+    assert response.status_code == 401
+    assert response.json()["detail"] == (
+        "Refresh token is invalid or expired. "
+        "Please verify your email again."
+    )
+
+    set_cookie = response.headers.get("set-cookie", "")
+
+    assert "queueless_customer_refresh_token=" in set_cookie
+    assert "max-age=0" in set_cookie.lower()
 
 def test_customer_me_returns_authenticated_customer(
     customer_client,
@@ -574,3 +601,42 @@ def test_customer_email_delivery_failure_invalidates_token(
             Customer.email == "customer@example.com"
         )
     ) is None
+
+def test_customer_email_delivery_failure_handles_invalidation_failure(
+    customer_client,
+    monkeypatch,
+    caplog,
+):
+    def mock_email_failure(recipient_email: str, verification_url: str):
+        raise EmailDeliveryError("Unable to send customer verification email.")
+
+    def mock_invalidation_failure(
+        db,
+        email: str,
+        token: str,
+    ):
+        raise RuntimeError("Unable to invalidate verification token.")
+
+    monkeypatch.setattr(
+        customer_auth_routes,
+        "send_verification_email",
+        mock_email_failure,
+    )
+    monkeypatch.setattr(
+        customer_auth_routes,
+        "invalidate_customer_email_verification",
+        mock_invalidation_failure,
+    )
+
+    response = request_customer_verification(customer_client)
+
+    assert response.status_code == 200
+    assert response.json()["message"] == (
+        "If this email address is eligible, "
+        "a verification link will be sent shortly."
+    )
+    assert (
+        "Failed to invalidate an undelivered customer "
+        "verification token."
+    ) in caplog.text
+    assert "Customer verification email delivery failed." in caplog.text

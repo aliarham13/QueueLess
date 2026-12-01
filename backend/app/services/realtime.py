@@ -196,23 +196,17 @@ class QueueConnectionManager:
                 },
             )
 
-            # Queue-level changes notify all customers
-            # tracking tokens in this queue.
-            #
-            # Individual token changes are sent only to
-            # the customer owning that token.
-            if not token_id:
-                await self._send_to_connections(
-                    self.customer_queue_connections.get(
-                        session_queue_id,
-                        set(),
-                    ),
-                    {
-                        "type": "queue.updated",
-                        "session_queue_id": session_queue_id,
-                        "event": event,
-                    },
-                )
+            await self._send_to_connections(
+                self.customer_queue_connections.get(
+                    session_queue_id,
+                    set(),
+                ),
+                {
+                    "type": "queue.updated",
+                    "session_queue_id": session_queue_id,
+                    "event": event,
+                },
+            )
 
         if template_id:
             await self._send_to_connections(
