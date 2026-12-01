@@ -34,3 +34,11 @@ class TokenResponse(BaseModel):
     completed_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+class CustomerTokenTrackingResponse(BaseModel):
+    token_number: int
+    status: TokenStatus
+    people_ahead: int
+    currently_serving_token: int | None
+    waiting_count: int
+    estimated_wait_minutes: int | None

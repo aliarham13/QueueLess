@@ -9,12 +9,14 @@ from fastapi import (
     status,
 )
 from sqlalchemy.orm import Session
+
 from app.api.routes import token
 from app.api.dependencies import get_current_business
 from app.db.database import get_db
 from app.db.models.business import Business
 from app.schemas.queue import (
     EndQueueRequest,
+    PublicQueueResponse,
     QueueScheduleCreateRequest,
     QueueScheduleResponse,
     QueueScheduleUpdateRequest,
@@ -43,6 +45,7 @@ from app.services.queue import (
     end_queue_session,
     end_session_queue,
     generate_queue_session,
+    get_public_queue,
     get_queue_schedule,
     get_queue_session,
     get_queue_template,
@@ -89,6 +92,29 @@ def _handle_queue_error(error: Exception) -> None:
         ) from error
 
     raise error
+
+
+# -------------------------------------------------------------------
+# Public queue
+# -------------------------------------------------------------------
+
+
+@router.get(
+    "/public/{template_id}",
+    response_model=PublicQueueResponse,
+)
+def get_public_queue_endpoint(
+    template_id: UUID,
+    db: Session = Depends(get_db),
+):
+    try:
+        return get_public_queue(
+            db=db,
+            template_id=template_id,
+        )
+
+    except QueueNotFoundError as error:
+        _handle_queue_error(error)
 
 
 # -------------------------------------------------------------------
@@ -883,5 +909,6 @@ def cancel_session_queue_endpoint(
         QueueStateError,
     ) as error:
         _handle_queue_error(error)
+
 
 router.include_router(token.router)
