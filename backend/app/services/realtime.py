@@ -243,7 +243,7 @@ def publish_queue_event(
     *,
     event: str,
     business_id: UUID,
-    session_queue_id: UUID,
+    session_queue_id: UUID | None,
     template_id: UUID,
     token_id: UUID | None = None,
     customer_id: UUID | None = None,
@@ -251,28 +251,21 @@ def publish_queue_event(
     payload = {
         "event": event,
         "business_id": str(business_id),
-        "session_queue_id": str(session_queue_id),
+        "session_queue_id": (
+            str(session_queue_id)
+            if session_queue_id is not None
+            else None
+        ),
         "template_id": str(template_id),
-        "token_id": (
-            str(token_id)
-            if token_id is not None
-            else None
-        ),
-        "customer_id": (
-            str(customer_id)
-            if customer_id is not None
-            else None
-        ),
+        "token_id": str(token_id) if token_id is not None else None,
+        "customer_id": str(customer_id) if customer_id is not None else None,
     }
 
     db.execute(
         text("SELECT pg_notify(:channel, :payload)"),
         {
             "channel": NOTIFICATION_CHANNEL,
-            "payload": json.dumps(
-                payload,
-                separators=(",", ":"),
-            ),
+            "payload": json.dumps(payload, separators=(",", ":")),
         },
     )
 
@@ -283,11 +276,14 @@ def listen_for_queue_events(
 ) -> None:
     while not stop_event.is_set():
         raw_connection = None
+        connection = None
+        original_autocommit = None
 
         try:
             raw_connection = engine.raw_connection()
 
             connection = raw_connection.driver_connection
+            original_autocommit = connection.autocommit
             connection.autocommit = True
 
             with connection.cursor() as cursor:
@@ -365,6 +361,20 @@ def listen_for_queue_events(
 
         finally:
             if raw_connection is not None:
+                if (
+                    connection is not None
+                    and original_autocommit is not None
+                ):
+                    try:
+                        connection.autocommit = original_autocommit
+                    except Exception:
+                        logger.exception(
+                            "Could not restore PostgreSQL connection "
+                            "autocommit state. Invalidating connection."
+                        )
+
+                        raw_connection.invalidate()
+
                 raw_connection.close()
 
     logger.info(

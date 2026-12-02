@@ -5,7 +5,7 @@ import threading
 from types import SimpleNamespace
 
 import pytest
-
+from uuid import uuid4
 import main
 from app.services import realtime
 from main import app
@@ -439,5 +439,133 @@ def test_fastapi_lifespan_stops_realtime_listener(
             assert not listener_stopped.is_set()
 
         assert listener_stopped.is_set()
+
+    asyncio.run(run_test())
+
+def test_postgres_notification_reaches_public_websocket(
+    monkeypatch,
+    test_engine,
+    test_session_factory,
+):
+    async def run_test():
+        listener_started = threading.Event()
+        notification_received = asyncio.Event()
+        stop_event = threading.Event()
+
+        manager = realtime.QueueConnectionManager()
+
+        monkeypatch.setattr(
+            realtime,
+            "engine",
+            test_engine,
+        )
+
+        monkeypatch.setattr(
+            realtime,
+            "queue_connection_manager",
+            manager,
+        )
+
+        original_info = realtime.logger.info
+
+        def mock_logger_info(message, *args, **kwargs):
+            if "listener started" in message:
+                listener_started.set()
+
+            original_info(message, *args, **kwargs)
+
+        monkeypatch.setattr(
+            realtime.logger,
+            "info",
+            mock_logger_info,
+        )
+
+        class TestWebSocket:
+            def __init__(self):
+                self.messages = []
+
+            async def send_json(self, message):
+                self.messages.append(message)
+                notification_received.set()
+
+        template_id = uuid4()
+
+        public_socket = TestWebSocket()
+        business_socket = TestWebSocket()
+        customer_socket = TestWebSocket()
+
+        manager.connect_public(
+            template_id,
+            public_socket,
+        )
+
+        manager.connect_business(
+            uuid4(),
+            business_socket,
+        )
+
+        manager.connect_customer(
+            uuid4(),
+            uuid4(),
+            customer_socket,
+        )
+
+        listener_thread = threading.Thread(
+            target=realtime.listen_for_queue_events,
+            args=(
+                stop_event,
+                asyncio.get_running_loop(),
+            ),
+        )
+
+        listener_thread.start()
+
+        try:
+            assert await asyncio.to_thread(
+                listener_started.wait,
+                5,
+            ), "PostgreSQL listener did not start."
+
+            db = test_session_factory()
+
+            try:
+                realtime.publish_queue_event(
+                    db,
+                    event="queue.updated",
+                    business_id=uuid4(),
+                    session_queue_id=None,
+                    template_id=template_id,
+                )
+
+                db.commit()
+
+            finally:
+                db.close()
+
+            await asyncio.wait_for(
+                notification_received.wait(),
+                timeout=5,
+            )
+
+            assert public_socket.messages == [
+                {
+                    "type": "queue.updated",
+                    "template_id": str(template_id),
+                    "event": "queue.updated",
+                }
+            ]
+
+            assert business_socket.messages == []
+            assert customer_socket.messages == []
+
+        finally:
+            stop_event.set()
+
+            await asyncio.to_thread(
+                listener_thread.join,
+                3,
+            )
+
+        assert not listener_thread.is_alive()
 
     asyncio.run(run_test())
