@@ -24,7 +24,10 @@ from app.db.models.queue import (
 from app.db.models.business import Business
 from app.db.models.customer import Customer
 from app.db.models.token import Token
+from app.db.models.audit import AuditLog
 from settings import settings
+
+
 @pytest.fixture(scope="session")
 def test_engine():
     if not settings.test_database_url:
@@ -33,18 +36,17 @@ def test_engine():
         )
 
     database_url = make_url(settings.test_database_url)
-
     application_database_url = make_url(settings.database_url)
 
     if database_url.database != "queueless_test":
         raise RuntimeError(
-        "Tests can only run against the queueless_test database."
-    )
+            "Tests can only run against the queueless_test database."
+        )
 
     if database_url.database == application_database_url.database:
         raise RuntimeError(
-        "Test database and application database must be different."
-    )
+            "Test database and application database must be different."
+        )
 
     engine = create_engine(
         settings.test_database_url,
@@ -87,6 +89,7 @@ def db(test_engine):
         transaction.rollback()
         connection.close()
 
+
 @pytest.fixture
 def customer_sent_emails(monkeypatch):
     emails = []
@@ -128,6 +131,7 @@ def customer_client(db, monkeypatch, customer_sent_emails):
     finally:
         app.dependency_overrides.pop(get_db, None)
 
+
 @pytest.fixture(autouse=True)
 def disable_session_scheduler(monkeypatch):
     monkeypatch.setattr(
@@ -135,6 +139,7 @@ def disable_session_scheduler(monkeypatch):
         "session_scheduler_enabled",
         False,
     )
+
 
 @pytest.fixture(autouse=True)
 def disable_background_services(monkeypatch):
