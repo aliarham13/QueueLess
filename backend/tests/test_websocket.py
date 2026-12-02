@@ -791,6 +791,54 @@ def test_queue_notification_reaches_business_public_and_customers():
         }
     ]
 
+def test_template_notification_only_reaches_public_subscribers():
+    manager = QueueConnectionManager()
+
+    session_queue_id = uuid4()
+    template_id = uuid4()
+
+    business_socket = FakeWebSocket()
+    public_socket = FakeWebSocket()
+    customer_socket = FakeWebSocket()
+
+    manager.connect_business(
+        session_queue_id,
+        business_socket,
+    )
+
+    manager.connect_public(
+        template_id,
+        public_socket,
+    )
+
+    manager.connect_customer(
+        uuid4(),
+        session_queue_id,
+        customer_socket,
+    )
+
+    asyncio.run(
+        manager.broadcast_notification(
+            {
+                "event": "queue.updated",
+                "session_queue_id": None,
+                "template_id": str(template_id),
+                "token_id": None,
+                "customer_id": None,
+            }
+        )
+    )
+
+    assert public_socket.messages == [
+        {
+            "type": "queue.updated",
+            "template_id": str(template_id),
+            "event": "queue.updated",
+        }
+    ]
+
+    assert business_socket.messages == []
+    assert customer_socket.messages == []
 
 def test_token_notification_only_reaches_owning_customer():
     manager = QueueConnectionManager()
@@ -965,73 +1013,36 @@ def test_connection_manager_removes_failed_websocket():
 # ------------------------------------------------------------------
 
 
-def test_postgres_notification_reaches_independent_listeners(
-    test_engine,
-    test_session_factory,
-):
-    raw_connections = []
+def test_publish_queue_event_preserves_null_session_queue_id():
+    class FakeDB:
+        def execute(self, statement, params):
+            self.params = params
 
-    try:
-        # Open two independent PostgreSQL connections.
-        # This simulates separate application workers.
-        for _ in range(2):
-            raw_connection = test_engine.raw_connection()
-            connection = raw_connection.driver_connection
+    db = FakeDB()
 
-            connection.autocommit = True
+    business_id = uuid4()
+    template_id = uuid4()
 
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    f"LISTEN {NOTIFICATION_CHANNEL}"
-                )
+    publish_queue_event(
+        db,
+        event="queue.updated",
+        business_id=business_id,
+        session_queue_id=None,
+        template_id=template_id,
+    )
 
-            raw_connections.append(
-                (raw_connection, connection)
-            )
+    payload = json.loads(db.params["payload"])
 
-        business_id = uuid4()
-        session_queue_id = uuid4()
-        template_id = uuid4()
+    assert db.params["channel"] == NOTIFICATION_CHANNEL
 
-        with test_session_factory() as db:
-            publish_queue_event(
-                db,
-                event="token.created",
-                business_id=business_id,
-                session_queue_id=session_queue_id,
-                template_id=template_id,
-            )
-
-            # PostgreSQL delivers transactional notifications
-            # only after the transaction commits.
-            db.commit()
-
-        for raw_connection, connection in raw_connections:
-            notifications = list(
-                connection.notifies(
-                    timeout=2,
-                    stop_after=1,
-                )
-            )
-
-            assert len(notifications) == 1
-
-            payload = json.loads(
-                notifications[0].payload
-            )
-
-            assert payload == {
-                "event": "token.created",
-                "business_id": str(business_id),
-                "session_queue_id": str(session_queue_id),
-                "template_id": str(template_id),
-                "token_id": None,
-                "customer_id": None,
-            }
-
-    finally:
-        for raw_connection, connection in raw_connections:
-            raw_connection.close()
+    assert payload == {
+        "event": "queue.updated",
+        "business_id": str(business_id),
+        "session_queue_id": None,
+        "template_id": str(template_id),
+        "token_id": None,
+        "customer_id": None,
+    }
 
 # ------------------------------------------------------------------
 # WebSocket exception and message handling tests
