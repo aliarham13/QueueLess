@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from app.api.dependencies import get_current_business
 from app.db.models.business import Business
+from app.db.models.audit import AuditLog
 from app.db.models.user import User
 from app.services.business import (
     BusinessAlreadyExistsError,
@@ -387,6 +388,14 @@ def test_concurrent_business_creation_allows_only_one_owner_record(
 
     finally:
         with test_session_factory() as db:
+            db.query(AuditLog).filter(
+                AuditLog.business_id.in_(
+                    select(Business.id).where(
+                        Business.owner_id == user_id
+                    )
+                )
+            ).delete(synchronize_session=False)
+
             db.query(Business).filter(
                 Business.owner_id == user_id
             ).delete()

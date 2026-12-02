@@ -732,14 +732,20 @@ def get_customer_token_tracking(
         )
     ) or 0
 
-    currently_serving_token = db.scalar(
-        select(Token.token_number).where(
+    serving_token = db.scalar(
+        select(Token).where(
             Token.session_queue_id == session_queue_id,
             Token.status == "serving",
         )
     )
 
-    people_ahead = 0
+    currently_serving_token = (
+        serving_token.token_number
+        if serving_token is not None
+        else None
+    )
+
+    waiting_ahead_count = 0
 
     if token.status == "waiting":
         waiting_ahead_count = db.scalar(
@@ -750,17 +756,21 @@ def get_customer_token_tracking(
             )
         ) or 0
 
-        people_ahead = waiting_ahead_count
+    people_ahead = waiting_ahead_count
 
-        if currently_serving_token is not None:
-            people_ahead += 1
+    if token.status == "waiting" and serving_token is not None:
+        people_ahead += 1
 
     estimated_wait_minutes = None
 
     if token.status == "serving":
         estimated_wait_minutes = 0
 
-    elif token.status == "waiting" and people_ahead == 0:
+    elif (
+        token.status == "waiting"
+        and waiting_ahead_count == 0
+        and serving_token is None
+    ):
         estimated_wait_minutes = 0
 
     elif token.status == "waiting":
@@ -787,11 +797,32 @@ def get_customer_token_tracking(
         )
 
         if completed_count >= 3 and average_duration_seconds is not None:
+            average_duration_seconds = float(
+                average_duration_seconds
+            )
+
+            estimated_wait_seconds = (
+                waiting_ahead_count * average_duration_seconds
+            )
+
+            if serving_token is not None:
+                elapsed_seconds = 0
+
+                if serving_token.called_at is not None:
+                    elapsed_seconds = max(
+                        (_now() - serving_token.called_at).total_seconds(),
+                        0,
+                    )
+
+                remaining_serving_seconds = max(
+                    average_duration_seconds - elapsed_seconds,
+                    0,
+                )
+
+                estimated_wait_seconds += remaining_serving_seconds
+
             estimated_wait_minutes = ceil(
-                (
-                    float(average_duration_seconds)
-                    * people_ahead
-                ) / 60
+                estimated_wait_seconds / 60
             )
 
     return {

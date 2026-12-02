@@ -4,7 +4,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from settings import settings
-
+# Register transaction-coupled audit logging.
+from app.services import audit as audit_service
 
 engine = create_engine(
     settings.database_url,

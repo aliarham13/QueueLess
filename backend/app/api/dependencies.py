@@ -140,7 +140,12 @@ def get_current_user(
     db: Session = Depends(get_db),
 ) -> User:
 
-    return get_user_from_payload(payload, db)
+    user = get_user_from_payload(payload, db)
+
+    db.info["audit_actor_type"] = "user"
+    db.info["audit_actor_id"] = user.id
+
+    return user
 
 
 def get_business_from_user(
@@ -269,7 +274,12 @@ def get_current_customer(
     db: Session = Depends(get_db),
 ) -> Customer:
 
-    return get_customer_from_payload(payload, db)
+    customer = get_customer_from_payload(payload, db)
+
+    db.info["audit_actor_type"] = "customer"
+    db.info["audit_actor_id"] = customer.id
+
+    return customer
 
 
 def require_csrf_protection(

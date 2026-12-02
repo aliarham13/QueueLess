@@ -2,11 +2,13 @@
 from datetime import date
 
 import pytest
+from sqlalchemy import delete, select
 
 from fastapi.testclient import TestClient
 
 from app.db.database import get_db
 from app.db.models.business import Business
+from app.db.models.audit import AuditLog
 from app.db.models.user import User
 from app.services.password import hash_password
 from main import app
@@ -251,6 +253,16 @@ def test_token_endpoints_reject_user_without_business(
     user, _, password = create_authenticated_token_business(
         db,
         "token-no-business@example.com",
+    )
+
+    business = db.scalar(
+        select(Business).where(Business.owner_id == user.id)
+    )
+
+    db.execute(
+        delete(AuditLog).where(
+            AuditLog.business_id == business.id
+        )
     )
 
     db.query(Business).filter(

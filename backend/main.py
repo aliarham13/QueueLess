@@ -2,11 +2,12 @@ import asyncio
 import uvicorn
 
 from contextlib import asynccontextmanager
+from threading import Event
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from threading import Event
 
+from app.services import audit as audit_service
 from app.services.realtime import listen_for_queue_events
 from app.api.routes import (
     auth,
@@ -15,6 +16,7 @@ from app.api.routes import (
     queue,
     customer_auth,
     websocket,
+    audit,
 )
 from app.services.session_scheduler import run_session_scheduler
 from settings import settings
@@ -58,6 +60,7 @@ async def lifespan(app: FastAPI):
 
             except asyncio.CancelledError:
                 pass
+
 
 app = FastAPI(
     title=settings.app_name,
@@ -121,6 +124,13 @@ app.include_router(
     prefix=settings.api_prefix,
     tags=["WebSocket"],
 )
+
+app.include_router(
+    audit.router,
+    prefix=f"{settings.api_prefix}/audit-logs",
+    tags=["Audit Logs"],
+)
+
 
 if __name__ == "__main__":
     uvicorn.run(

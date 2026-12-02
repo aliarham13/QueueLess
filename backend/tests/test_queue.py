@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import delete, select
 
 from app.db.models.business import Business
+from app.db.models.audit import AuditLog
 from app.db.models.queue import (
     QueueSchedule,
     QueueTemplate,
@@ -1349,6 +1350,12 @@ def test_concurrent_session_generation_creates_only_one_session(
             )
 
             db.execute(
+                delete(AuditLog).where(
+                    AuditLog.business_id == business_id
+                )
+            )
+
+            db.execute(
                 delete(Business).where(
                     Business.id == business_id
                 )
@@ -1519,6 +1526,16 @@ def test_queue_endpoints_reject_user_without_business(
     )
 
     # Remove the business so the authenticated user has none.
+    business = db.scalar(
+        select(Business).where(Business.owner_id == user.id)
+    )
+
+    db.execute(
+        delete(AuditLog).where(
+            AuditLog.business_id == business.id
+        )
+    )
+
     db.query(Business).filter(
         Business.owner_id == user.id
     ).delete()

@@ -10,6 +10,7 @@ from app.db.models import business as business_models
 from app.db.models import queue as queue_models
 from app.db.models import customer as customer_models
 from app.db.models import token as token_models
+from app.db.models import audit as audit_models
 from settings import settings
 
 

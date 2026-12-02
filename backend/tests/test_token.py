@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import delete, func, select
 
 from app.db.models.business import Business
+from app.db.models.audit import AuditLog
 from app.db.models.customer import Customer
 from app.db.models.queue import (
     QueueSchedule,
@@ -1326,6 +1327,12 @@ def test_concurrent_token_creation_generates_unique_numbers(
             )
 
             db.execute(
+                delete(AuditLog).where(
+                    AuditLog.business_id == business_id,
+                )
+            )
+
+            db.execute(
                 delete(Business).where(
                     Business.id == business_id,
                 )
@@ -1437,6 +1444,12 @@ def test_concurrent_call_next_allows_only_one_serving_token(
             db.execute(
                 delete(QueueSchedule).where(
                     QueueSchedule.business_id == business_id,
+                )
+            )
+
+            db.execute(
+                delete(AuditLog).where(
+                    AuditLog.business_id == business_id,
                 )
             )
 
@@ -1624,7 +1637,7 @@ def test_customer_token_tracking_calculates_estimated_wait(db):
     assert tracking["people_ahead"] == 1
     assert tracking["currently_serving_token"] == 4
     assert tracking["waiting_count"] == 1
-    assert tracking["estimated_wait_minutes"] == 2
+    assert tracking["estimated_wait_minutes"] == 1
 
 
 def test_customer_token_tracking_returns_zero_for_serving_token(db):
@@ -1739,3 +1752,64 @@ def test_customer_cannot_track_walk_in_token(db):
             customer.id,
             walk_in_token.id,
         )
+
+def test_customer_token_tracking_calculates_wait_for_multiple_people_ahead(db):
+    _, business = create_test_business(db)
+
+    _, session_queue = create_active_session_queue(
+        db,
+        business.id,
+    )
+
+    customer = Customer(
+        name="Tracking Customer",
+        email=f"{uuid4()}@example.com",
+    )
+
+    db.add(customer)
+    db.flush()
+
+    now = datetime.now(timezone.utc)
+
+    # Three completed tokens, each taking two minutes.
+    for token_number in range(1, 4):
+        token = create_walk_in_token(
+            db,
+            business.id,
+            session_queue.id,
+            {"customer_name": f"Completed Customer {token_number}"},
+        )
+
+        token.status = "completed"
+        token.called_at = now - timedelta(minutes=20)
+        token.completed_at = token.called_at + timedelta(minutes=2)
+
+    # Two waiting tokens ahead of the customer.
+    create_walk_in_tokens(
+        db,
+        business.id,
+        session_queue.id,
+        2,
+    )
+
+    customer_token = create_walk_in_token(
+        db,
+        business.id,
+        session_queue.id,
+        {"customer_name": customer.name},
+    )
+
+    customer_token.customer_id = customer.id
+
+    db.commit()
+
+    tracking = get_customer_token_tracking(
+        db,
+        customer.id,
+        customer_token.id,
+    )
+
+    assert tracking["status"] == "waiting"
+    assert tracking["people_ahead"] == 2
+    assert tracking["currently_serving_token"] is None
+    assert tracking["estimated_wait_minutes"] == 4
