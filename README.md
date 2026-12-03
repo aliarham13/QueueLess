@@ -1,29 +1,22 @@
 # QueueLess — Smart Queue Management Platform
 
-<p align="center">
-  <strong>Less waiting. Better experiences.</strong>
-</p>
+\<p align="center">   \<strong>Less waiting. Better experiences.\</strong> \</p>
 
-<p align="center">
-  A queue management platform designed to help businesses manage customer queues digitally and give customers real-time visibility into their waiting experience.
-</p>
+\<p align="center">   A digital queue management platform that helps businesses manage customer queues and gives customers real-time visibility into their waiting experience. \</p>
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Python-3.12-blue?logo=python&logoColor=white" alt="Python 3.12" />
-  <img src="https://img.shields.io/badge/FastAPI-Backend-009688?logo=fastapi&logoColor=white" alt="FastAPI" />
-  <img src="https://img.shields.io/badge/PostgreSQL-Database-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL" />
-  <img src="https://img.shields.io/badge/Status-In%20Development-orange" alt="In Development" />
-</p>
+\<p align="center">   \<img src="[https://img.shields.io/badge/Python-3.12-blue?logo=python&logoColor=white](https://img.shields.io/badge/Python-3.12-blue?logo=python\&logoColor=white)" alt="Python 3.12" />   \<img src="[https://img.shields.io/badge/FastAPI-Backend-009688?logo=fastapi&logoColor=white](https://img.shields.io/badge/FastAPI-Backend-009688?logo=fastapi\&logoColor=white)" alt="FastAPI" />   \<img src="[https://img.shields.io/badge/PostgreSQL-Database-4169E1?logo=postgresql&logoColor=white](https://img.shields.io/badge/PostgreSQL-Database-4169E1?logo=postgresql\&logoColor=white)" alt="PostgreSQL" />   \<img src="[https://img.shields.io/badge/SQLAlchemy-2-red?logo=sqlalchemy&logoColor=white](https://img.shields.io/badge/SQLAlchemy-2-red?logo=sqlalchemy\&logoColor=white)" alt="SQLAlchemy" />   \<img src="[https://img.shields.io/badge/Tests-321%20Passed-success](https://img.shields.io/badge/Tests-321%20Passed-success)" alt="321 Tests Passed" />   \<img src="[https://img.shields.io/badge/Backend-MVP%20Complete-success](https://img.shields.io/badge/Backend-MVP%20Complete-success)" alt="Backend MVP Complete" /> \</p>
 
 ---
 
 ## Overview
 
-**QueueLess** is a smart queue management platform that aims to eliminate unnecessary physical waiting lines.
+**QueueLess** is a smart queue management platform designed to reduce unnecessary physical waiting and make queue management simpler for businesses.
 
-Businesses will be able to create and manage multiple queues, issue customer tokens, and share public queue links. Customers will be able to join a queue remotely and track their position and estimated waiting time in real time.
+Businesses can create and manage multiple queues, configure operating schedules, issue tokens, manage walk-in customers, and share public queue links.
 
-The goal is to make queue management simpler for businesses and waiting more predictable for customers.
+Customers can access a public queue, complete the supported verification process, join remotely, receive a digital ticket, and track their queue position and estimated waiting time in real time.
+
+QueueLess provides separate experiences for business users and customers while enforcing business-level data isolation and customer ticket ownership.
 
 ### The Problem
 
@@ -34,302 +27,370 @@ Traditional queue management often involves:
 - No convenient way to know how many customers are ahead.
 - Uncertainty about estimated waiting times.
 - Difficulty managing multiple queues.
+- Limited visibility into queue activity and history.
 
 ### The Solution
 
-QueueLess aims to provide:
+QueueLess provides:
 
 - Digital queue creation and management.
 - Multiple queues for individual businesses.
+- Recurring and one-time queue schedules.
 - Digital customer tokens.
-- Public queue links that customers can use to join.
+- Walk-in token management.
+- Public queue links.
+- Online customer queue joining.
+- Digital customer tickets.
 - Real-time queue position and estimated waiting time.
-- Isolated business and customer access.
+- WebSocket-based queue updates.
+- Queue pause, resume, deactivation, and revocation controls.
+- Historical queue and audit information.
+- Business and customer data isolation.
 
 ---
 
-## Project Goals
+## Project Status
 
-### For Businesses
+\<badge color="success">Backend MVP Complete\</badge>
 
-- Register and manage a business.
-- Create multiple queues with custom names.
-- Manage customer tokens.
-- Add walk-in customers.
-- Share individual queue links.
-- Monitor queue activity.
+The backend MVP has been implemented and verified using PostgreSQL.
 
-### For Customers
+**Latest reported verification:**
 
-- Join a queue through a public link.
-- Receive a digital queue token.
-- View their current position.
-- Track estimated remaining waiting time.
-- Follow their queue progress without physically standing in line.
+- 321 tests passed.
+- 0 tests failed.
+- Alembic reports no schema drift.
+- Current Alembic revision: `544a46f0cbc8`.
+
+The frontend design system and initial UI screens have been created in Stitch. Frontend implementation and integration with the backend are the next development steps.
+
+---
+
+## Core Features
+
+### 1. Authentication and Account Management
+
+- User registration with name, email, and password.
+- Input validation and duplicate email prevention.
+- Password hashing using Argon2.
+- Email verification through AWS SES.
+- Secure verification tokens stored as hashes.
+- Verification token expiration.
+- Resending verification emails with cooldown protection.
+- Login using email and password.
+- Short-lived JWT access tokens.
+- Opaque refresh tokens.
+- Refresh-token rotation.
+- Refresh-token reuse detection.
+- Logout from the current session.
+- Logout from all sessions.
+- Access-token invalidation through token versioning.
+- HttpOnly refresh-token cookies.
+- CSRF and request-origin protection.
+
+### 2. Business Management
+
+- Business registration and ownership association.
+- Business profile management.
+- Business-specific data isolation.
+- Business ownership authorization.
+- Protection against unauthorized access to other businesses.
+
+### 3. Queue Management
+
+- Multiple queues per business.
+- Queue creation and configuration.
+- Queue name and description management.
+- Queue-to-schedule association.
+- Queue activation and deactivation.
+- Queue pause and resume.
+- Queue revocation.
+- Queue lifecycle validation.
+- Historical queue data preservation.
+
+### 4. Scheduling
+
+- Recurring queue schedules.
+- One-time queue schedules.
+- Timezone-aware scheduling.
+- Effective start and end dates.
+- Weekday configuration.
+- Schedule activation and expiration handling.
+- Upcoming queue session generation.
+- Duplicate session prevention.
+- Idempotent scheduling operations.
+- Concurrency-safe session generation.
+
+### 5. Token Management
+
+- Digital token generation.
+- Unique token numbering within the relevant queue.
+- Walk-in customer token creation.
+- Queue token management.
+- Calling the next token.
+- Recalling tokens.
+- Serving and completing tokens.
+- Skipping and cancelling tokens.
+- Token status management.
+- Concurrency protection for token operations.
+
+### 6. Customer Identity and Online Queue Joining
+
+- Customer identity and verification flow.
+- Email-based verification through the existing email delivery integration.
+- Public queue access through shared links.
+- Online queue joining.
+- Customer-specific tickets.
+- Ticket status and history.
+- Customer ownership validation.
+- Protection against accessing another customer's tickets.
+- Business-level and queue-level access restrictions.
+
+**Verification limitation:** Pakistani SMS OTP is not currently enabled. Customer verification uses the implemented email verification flow through AWS SES. SMS support requires an approved provider integration and its credentials.
+
+### 7. Customer Tickets and Live Tracking
+
+- Digital customer tickets.
+- Token number and ticket status.
+- Current queue position.
+- Number of customers ahead.
+- Estimated waiting time when sufficient data is available.
+- Relevant ticket timestamps.
+- Ticket completion and cancellation states.
+- Historical ticket access where authorized.
+
+### 8. Real-Time Queue Updates
+
+- WebSocket-based queue updates.
+- Live token status changes.
+- Queue position updates.
+- Estimated waiting time updates.
+- Queue pause and resume notifications.
+- Queue completion and lifecycle updates.
+- Connection and authorization handling.
+- Business and customer access isolation.
+
+### 9. Queue Lifecycle Management
+
+QueueLess preserves historical records when queues change their lifecycle state.
+
+Supported lifecycle operations include:
+
+- Active.
+- Paused.
+- Resumed.
+- Deactivated.
+- Revoked.
+
+Paused queues preserve their existing records. Deactivated and revoked queues cannot be used for normal active operations.
+
+Revocation is irreversible through the normal MVP APIs.
+
+Business users can inspect historical queue, customer, and token information where authorized, without using closed queues for active operations.
+
+### 10. Audit History
+
+- Transactional audit logging.
+- Business-level audit history.
+- Actor attribution for supported operations.
+- User, customer, and system actor types.
+- Entity and action tracking.
+- JSONB details.
+- Newest-first ordering.
+- Pagination.
+- Action filtering.
+- Entity type and entity ID filtering.
+- Date filtering.
+- Business-level audit isolation.
+- Permanent audit record retention.
+
+Audit records are protected against normal SQLAlchemy ORM update and delete operations. Direct SQL modifications are outside the current ORM event protection.
+
+### 11. Security and Data Isolation
+
+- Authentication and authorization enforcement.
+- Business ownership validation.
+- Business-level tenant isolation.
+- Customer ticket ownership validation.
+- Protected public queue access.
+- CSRF protection.
+- CORS origin restrictions.
+- Secure refresh-token handling.
+- Password hashing.
+- Verification token hashing.
+- Database constraints and foreign keys.
+- Transaction-safe operations.
+- Concurrency protection for critical queue and token operations.
 
 ---
 
 ## Technology Stack
 
-| Layer | Technology |
-|---|---|
-| Backend | Python 3.12 |
-| API Framework | FastAPI |
-| Database | PostgreSQL |
-| ORM | SQLAlchemy 2 |
-| Database Migrations | Alembic |
-| Data Validation | Pydantic |
-| Authentication | JWT |
-| Password Hashing | Argon2 |
-| Email Delivery | AWS SES |
-| Testing | Pytest |
-| HTTP Testing | HTTPX / FastAPI TestClient |
-| Frontend (planned integration) | Next.js, TypeScript, Tailwind CSS |
+| Layer                   | Technology                    |
+| ----------------------- | ----------------------------- |
+| Backend Language        | Python 3.12                   |
+| API Framework           | FastAPI                       |
+| Database                | PostgreSQL                    |
+| ORM                     | SQLAlchemy 2                  |
+| Database Migrations     | Alembic                       |
+| Data Validation         | Pydantic                      |
+| Authentication          | JWT and opaque refresh tokens |
+| Password Hashing        | Argon2                        |
+| Email Delivery          | AWS SES                       |
+| Real-Time Communication | WebSockets                    |
+| Testing                 | Pytest                        |
+| HTTP Testing            | HTTPX / FastAPI TestClient    |
+| Frontend                | Next.js                       |
+| Frontend Language       | TypeScript                    |
+| Styling                 | Tailwind CSS                  |
+| UI/UX Design            | Stitch                        |
 
 ---
 
 ## Architecture
 
-QueueLess follows a layered backend architecture.
+QueueLess follows the existing layered backend architecture, separating API handling, application logic, database models, and external integrations.
 
 ```mermaid
 flowchart TB
-    Client["Frontend / API Client"]
+    Client["Next.js Frontend / API Client"]
+
     API["FastAPI Application"]
+
     Routes["API Routes"]
-    Dependencies["Authentication Dependencies"]
+    Dependencies["Authentication and Authorization"]
+    Schemas["Pydantic Schemas"]
     Services["Service Layer"]
+
     Models["SQLAlchemy Models"]
     DB[("PostgreSQL")]
+
     Email["AWS SES"]
+    Realtime["WebSocket Connections"]
+    Scheduler["Existing Scheduling Process"]
 
     Client --> API
     API --> Routes
     Routes --> Dependencies
+    Routes --> Schemas
     Routes --> Services
-    Dependencies --> DB
+
     Services --> Models
     Models --> DB
+
     Services --> Email
+    Services --> Realtime
+    Scheduler --> Services
 ```
 
 ### Architecture Responsibilities
 
-| Layer | Responsibility |
-|---|---|
-| API Routes | HTTP endpoints and request/response handling |
-| Dependencies | Authentication, authorization and shared request dependencies |
-| Schemas | Request validation and response serialization |
-| Services | Application logic and business operations |
-| Models | Database table definitions and relationships |
-| Database | Persistent application data |
+| Layer        | Responsibility                                                 |
+| ------------ | -------------------------------------------------------------- |
+| API Routes   | HTTP endpoints and request/response handling                   |
+| Dependencies | Authentication, authorization, and shared request dependencies |
+| Schemas      | Request validation and response serialization                  |
+| Services     | Application logic and business operations                      |
+| Models       | Database table definitions and relationships                   |
+| Database     | Persistent application data                                    |
+| WebSockets   | Real-time queue communication                                  |
+| Scheduling   | Recurring and one-time queue session generation                |
+| AWS SES      | Email delivery and verification                                |
 
 ---
 
-## Implemented Features
+## Database and Migrations
 
-The following functionality has been implemented in the current backend.
+QueueLess uses PostgreSQL as its primary database.
 
-### 1. User Registration
+The database implementation includes:
 
-- Register users with their name, email and password.
-- Validate registration input.
-- Normalize email and name values in the service layer.
-- Prevent duplicate email registration.
-- Hash passwords before storing them.
-- Create an email verification token.
-- Store only the SHA-256 hash of the verification token.
-- Send verification emails through AWS SES.
-
-### 2. Email Verification
-
-- Verify email addresses using secure random tokens.
-- Enforce token expiration.
-- Prevent reuse of verification tokens.
-- Handle concurrent verification requests.
-- Support resending verification emails.
-- Apply a resend cooldown.
-- Return generic responses for resend requests to reduce account enumeration.
-
-### 3. Authentication
-
-- Authenticate users using email and password.
-- Hash passwords using Argon2.
-- Issue short-lived JWT access tokens.
-- Issue long-lived opaque refresh tokens.
-- Store only hashed refresh tokens in PostgreSQL.
-- Prevent inactive and unverified users from logging in.
-
-### 4. Access and Refresh Token Management
-
-- Access tokens expire after 15 minutes by default.
-- Refresh tokens expire after 7 days by default.
-- Refresh tokens are rotated when used.
-- Old refresh tokens are invalidated after rotation.
-- Refresh-token reuse detection revokes the entire token family.
-- JWT token versioning supports invalidating all existing access tokens.
-
-### 5. Session Management
-
-- Logout from the current session.
-- Logout from all sessions.
-- Blacklist access tokens after logout.
-- Revoke refresh-token families.
-- Invalidate existing access tokens using token versioning.
-
-### 6. Cookie Security and CSRF Protection
-
-- Refresh tokens are delivered through HttpOnly cookies.
-- Cookies use SameSite=Lax.
-- Secure cookies are enabled in production.
-- Cookie paths are restricted to authentication endpoints.
-- Login and refresh endpoints validate the request origin.
-- Login and refresh require the `X-Requested-With` header.
-- CORS allows only the configured frontend origin.
-
-### 7. Database and Migrations
-
-- PostgreSQL as the primary database.
-- SQLAlchemy 2 for database operations.
-- Alembic for schema migrations.
 - UUID primary keys.
-- Database constraints and indexes.
-- Transactional operations for sensitive authentication workflows.
+- Common creation and update timestamps.
+- SQLAlchemy model relationships.
+- Foreign-key constraints.
+- Unique constraints.
+- Database indexes.
+- JSONB audit details.
+- Transactional operations.
+- Business-level data isolation.
+- Historical record preservation.
 
-### 8. Automated Testing
+Alembic manages database schema changes.
 
-- Authentication service tests.
-- Registration and verification tests.
-- Login and logout tests.
-- Refresh-token rotation tests.
-- Refresh-token reuse detection tests.
-- CSRF and CORS tests.
-- Database-backed test configuration.
+**Current reported migration head:**
+
+`544a46f0cbc8`
+
+The latest verification reported no schema drift using `alembic check`.
+
+### Database Migration Commands
+
+Apply all migrations:
+
+```bash
+alembic upgrade head
+```
+
+Check whether model changes require a migration:
+
+```bash
+alembic check
+```
+
+Generate a migration after updating SQLAlchemy models:
+
+```bash
+alembic revision --autogenerate -m "describe_schema_change"
+```
+
+Review every generated migration before applying it.
 
 ---
 
-## Authentication Flow
+## API
 
-The following diagram illustrates the implemented authentication workflow.
-
-```mermaid
-flowchart TD
-    A["User submits registration"] --> B["Validate registration"]
-    B --> C["Hash password"]
-    C --> D["Create user and verification token"]
-    D --> E["Send verification email"]
-    E --> F["User verifies email"]
-    F --> G["User logs in"]
-    G --> H["Validate credentials"]
-    H --> I["Generate access JWT"]
-    H --> J["Generate refresh token"]
-    I --> K["Return access token"]
-    J --> L["Store hashed refresh token"]
-    L --> M["Set HttpOnly cookie"]
-    K --> N["Access protected endpoints"]
-    M --> O["Refresh access token when needed"]
-```
-
-## Refresh Token Rotation
-
-Refresh-token rotation protects long-lived sessions against token reuse.
-
-```mermaid
-sequenceDiagram
-    participant Client
-    participant API as FastAPI
-    participant DB as PostgreSQL
-
-    Client->>API: POST /auth/refresh + refresh cookie
-    API->>DB: Find and lock refresh token
-    DB-->>API: Existing token
-
-    alt Token is valid
-        API->>DB: Mark old token as used
-        API->>DB: Create replacement token
-        API->>DB: Commit transaction
-        API-->>Client: New access token + refresh cookie
-    else Token was already used
-        API->>DB: Revoke entire token family
-        API->>DB: Commit revocation
-        API-->>Client: 401 Unauthorized
-    end
-```
-
-## Database Design
-
-The current authentication database contains the following main entities.
-
-```mermaid
-erDiagram
-    USERS ||--o{ REFRESH_TOKENS : owns
-    USERS ||--o{ BLACKLISTED_TOKENS : invalidates
-    USERS ||--o{ EMAIL_VERIFICATION_TOKENS : receives
-    REFRESH_TOKENS ||--o| REFRESH_TOKENS : replaces
-
-    USERS {
-        UUID id PK
-        string full_name
-        string email UK
-        string password_hash
-        boolean is_email_verified
-        boolean is_active
-        integer token_version
-        datetime email_verified_at
-        datetime created_at
-        datetime updated_at
-    }
-
-    REFRESH_TOKENS {
-        UUID id PK
-        UUID user_id FK
-        UUID family_id
-        string token_hash UK
-        datetime expires_at
-        datetime used_at
-        datetime revoked_at
-        UUID replaced_by_id FK
-    }
-
-    BLACKLISTED_TOKENS {
-        UUID id PK
-        UUID user_id FK
-        UUID jti UK
-        datetime expires_at
-    }
-
-    EMAIL_VERIFICATION_TOKENS {
-        UUID id PK
-        UUID user_id FK
-        string token_hash UK
-        datetime expires_at
-        datetime used_at
-    }
-```
-
-The database design will expand as business, queue and customer functionality is implemented.
-
----
-
-## API Endpoints
-
-Base URL:
+Base API prefix:
 
 ```text
 http://localhost:8000/api/v1
 ```
 
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/health` | Health check |
-| POST | `/auth/register` | Register a user |
-| POST | `/auth/verify-email` | Verify email address |
-| POST | `/auth/resend-verification` | Resend verification email |
-| POST | `/auth/login` | Authenticate user |
-| POST | `/auth/refresh` | Rotate refresh token and issue a new access token |
-| GET | `/auth/me` | Get authenticated user |
-| POST | `/auth/logout` | Logout current session |
-| POST | `/auth/logout-all` | Logout all sessions |
+### Authentication Endpoints
+
+| Method | Endpoint                    | Description                                       |
+| ------ | --------------------------- | ------------------------------------------------- |
+| POST   | `/auth/register`            | Register a user                                   |
+| POST   | `/auth/verify-email`        | Verify email address                              |
+| POST   | `/auth/resend-verification` | Resend verification email                         |
+| POST   | `/auth/login`               | Authenticate user                                 |
+| POST   | `/auth/refresh`             | Rotate refresh token and issue a new access token |
+| GET    | `/auth/me`                  | Get authenticated user                            |
+| POST   | `/auth/logout`              | Logout current session                            |
+| POST   | `/auth/logout-all`          | Logout all sessions                               |
+
+### Other API Capabilities
+
+The backend also provides API functionality for:
+
+- Health checks.
+- Business management.
+- Queue management.
+- Queue schedules.
+- Queue sessions.
+- Token operations.
+- Customer identity and verification.
+- Public queue access and joining.
+- Customer tickets and tracking.
+- Audit history.
+
+Audit history endpoint:
+
+```text
+GET /api/v1/audit-logs/
+```
+
+The exact request parameters and response schemas are defined by the implementation and OpenAPI documentation.
 
 ### API Documentation
 
@@ -349,22 +410,28 @@ Once the backend is running:
 
 Make sure you have:
 
-- Python 3.12
-- PostgreSQL
-- Git
-- AWS SES credentials and a verified sender email for email delivery
+- Python 3.12.
+- PostgreSQL.
+- Git.
+- AWS SES configuration and a verified sender email for email delivery.
 
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/QueueLess.git
+git clone https://github.com/aliarham13/QueueLess.git
 cd QueueLess
 ```
 
-### 2. Create a Virtual Environment
+### 2. Navigate to the Backend
 
 ```bash
-python3.12 -m venv .venv
+cd backend
+```
+
+### 3. Create a Virtual Environment
+
+```bash
+python3.12 -m venv venv
 ```
 
 Activate it:
@@ -372,60 +439,43 @@ Activate it:
 **macOS / Linux**
 
 ```bash
-source .venv/bin/activate
+source venv/bin/activate
 ```
 
 **Windows**
 
 ```bash
-.venv\Scripts\activate
+venv\Scripts\activate
 ```
 
-### 3. Install Dependencies
+### 4. Install Dependencies
 
 ```bash
 pip install -r requirements.txt
 ```
 
-### 4. Configure Environment Variables
+### 5. Configure Environment Variables
 
 Create a `.env` file in the backend root directory.
 
-```env
-# Application
-APP_NAME=QueueLess API
-APP_VERSION=0.1.0
-ENVIRONMENT=development
-DEBUG=true
-API_PREFIX=/api/v1
+Use the environment variable names and required values defined by the current backend settings implementation.
 
-# Database
-DATABASE_URL=postgresql+psycopg://postgres:password@localhost:5432/queueless
-TEST_DATABASE_URL=postgresql+psycopg://postgres:password@localhost:5432/queueless_test
+At minimum, configure:
 
-# Frontend
-FRONTEND_URL=http://localhost:3000
+- Application environment and debug settings.
+- PostgreSQL database connection.
+- Test database connection.
+- Frontend origin.
+- JWT secret and token configuration.
+- Email verification configuration.
+- AWS SES region and sender configuration.
+- AWS credentials or the appropriate AWS identity mechanism.
 
-# Authentication
-JWT_SECRET_KEY=replace_with_a_random_secret_of_at_least_32_characters
-JWT_ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=15
-REFRESH_TOKEN_EXPIRE_DAYS=7
+Never commit `.env`, AWS credentials, JWT secrets, or production secrets to GitHub.
 
-# Email Verification
-EMAIL_VERIFICATION_EXPIRE_MINUTES=30
-EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS=60
+Do not reuse production database credentials for testing.
 
-# AWS SES
-AWS_REGION=ap-south-1
-AWS_ACCESS_KEY_ID=your_aws_access_key
-AWS_SECRET_ACCESS_KEY=your_aws_secret_key
-SES_SENDER_EMAIL=your_verified_sender@example.com
-```
-
-**Important:** Replace all placeholder values with your own configuration. Never commit `.env`, AWS credentials or production secrets to GitHub.
-
-### 5. Create PostgreSQL Databases
+### 6. Create PostgreSQL Databases
 
 Create the application and test databases:
 
@@ -436,13 +486,15 @@ CREATE DATABASE queueless_test;
 
 Make sure the PostgreSQL user has the required permissions.
 
-### 6. Run Database Migrations
+Configure both database connection strings using the names expected by the backend settings.
+
+### 7. Run Database Migrations
 
 ```bash
 alembic upgrade head
 ```
 
-### 7. Start the Backend
+### 8. Start the Backend
 
 ```bash
 uvicorn main:app --reload
@@ -458,72 +510,165 @@ http://localhost:8000
 
 ## Running Tests
 
+QueueLess uses Pytest for automated testing and PostgreSQL for database-backed tests.
+
 Run the complete test suite:
 
 ```bash
 python -m pytest -v
 ```
 
-Run a specific test module:
+The test suite covers:
+
+- Authentication and account management.
+- Email verification.
+- Business management.
+- Queue creation and management.
+- Scheduling.
+- Token generation and management.
+- Customer queue joining.
+- Customer tickets and tracking.
+- Real-time and queue lifecycle behavior.
+- Audit history.
+- Authorization and business isolation.
+- Database integrity.
+- PostgreSQL concurrency behavior.
+
+### Latest Verified Test Results
+
+| Result | Count |
+| ------ | ----: |
+| Passed |   321 |
+| Failed |     0 |
+
+The reported verification was executed against PostgreSQL using:
 
 ```bash
-python -m pytest tests/test_auth_login.py -v
+cd backend
+venv/bin/python -m pytest -v
 ```
 
-The test configuration uses a separate PostgreSQL test database.
-
-**Important:** Never configure the test database URL to point to your development or production database.
+**Important:** The test database must be configured separately. Never point test configuration at a development or production database.
 
 ---
 
-## Environment and Security Notes
+## Security Notes
 
 - Use a strong, randomly generated JWT secret.
 - Keep environment variables and credentials outside version control.
 - Use HTTPS in production.
-- Set `ENVIRONMENT=production` and `DEBUG=false` in production.
-- Use a secure cookie configuration in production.
+- Set production environment and debug settings appropriately.
+- Enable secure cookie behavior in production.
 - Configure the frontend origin correctly.
-- Prefer AWS IAM roles or workload identity over long-lived AWS access keys when supported by the hosting environment.
-- Configure rate limiting and broader abuse protection before exposing public authentication endpoints to production traffic.
+- Use AWS IAM roles or workload identity instead of long-lived AWS access keys where supported by the hosting environment.
+- Keep customer and business data isolated.
+- Review authorization rules before exposing public endpoints.
+- Configure production monitoring and abuse protection before public launch.
+
+### Audit Protection Limitation
+
+Audit history is protected against normal ORM instance update and delete operations through SQLAlchemy events.
+
+This does not prevent direct SQL modifications or privileged database-level changes. Database-level immutability would require additional database protections.
+
+---
+
+## Frontend Development
+
+The QueueLess backend MVP is complete.
+
+The frontend design system and initial application screens have been created using Stitch.
+
+The frontend will use:
+
+- Next.js.
+- TypeScript.
+- Tailwind CSS.
+
+The planned frontend experiences include:
+
+### Public Website
+
+- Marketing landing page.
+- Product overview.
+- Business registration and login.
+
+### Business Application
+
+- Business dashboard.
+- Queue listing and management.
+- Live queue operations.
+- Walk-in token management.
+- Queue sharing.
+- Schedule management.
+- Audit history.
+- Account and business settings.
+
+### Customer Application
+
+- Public queue page.
+- Customer email verification.
+- Queue joining.
+- Digital ticket.
+- Live queue tracking.
+- Ticket completion and queue status screens.
+
+The UI supports Light, Dark, and System themes, with System as the default.
+
+The frontend implementation and API integration are separate from the completed backend.
+
+---
+
+## Current Limitations
+
+- Pakistani SMS OTP is not enabled. Customer verification currently uses email through AWS SES.
+- A production SMS provider integration requires an approved provider and credentials.
+- Production deployment, hosting, monitoring, and operational configuration remain separate deployment tasks.
+- ORM-level audit immutability does not prevent direct SQL modifications.
 
 ---
 
 ## Roadmap
 
-The following are planned areas of development, not claims about currently implemented functionality.
-
-- [ ] Business registration and management.
-- [ ] Multiple queues per business.
-- [ ] Queue creation and customization.
-- [ ] Digital customer tokens.
-- [ ] Public queue links.
-- [ ] Customer queue joining.
-- [ ] Real-time queue position updates.
-- [ ] Estimated waiting time calculation.
-- [ ] Walk-in customer management.
-- [ ] Business dashboard.
-- [ ] Customer ticket and tracking interface.
-- [ ] Next.js frontend integration.
-- [ ] Authentication rate limiting and abuse protection.
+- [x] Backend authentication and account management.
+- [x] Email verification through AWS SES.
+- [x] Business management.
+- [x] Multiple queue management.
+- [x] Recurring and one-time scheduling.
+- [x] Token generation and management.
+- [x] Walk-in customer token creation.
+- [x] Public queue access and online joining.
+- [x] Customer tickets and tracking.
+- [x] Real-time queue updates.
+- [x] Estimated waiting time.
+- [x] Queue lifecycle management.
+- [x] Audit history.
+- [x] Authorization and business data isolation.
+- [x] PostgreSQL concurrency protection.
+- [x] Backend automated test suite.
+- [ ] Complete Next.js frontend implementation.
+- [ ] Frontend and backend integration.
+- [ ] End-to-end application testing.
 - [ ] Production deployment and monitoring.
+- [ ] Optional Pakistani SMS verification integration.
 
 ---
 
 ## Contributing
 
-Contributions, suggestions and improvements are welcome.
+Contributions, suggestions, and improvements are welcome.
 
 1. Fork the repository.
 2. Create a feature branch.
 3. Make your changes.
 4. Add or update tests.
-5. Open a pull request.
+5. Run the complete test suite.
+6. Open a Pull Request.
 
 Example:
 
 ```bash
-git checkout -b feature/your-feature-name
+git switch -c feature/your-feature-name
 ```
 
 ---
@@ -532,17 +677,19 @@ git checkout -b feature/your-feature-name
 
 **Ali Arham Mujahid**
 
+- GitHub: [aliarham13](https://github.com/aliarham13)
 - LinkedIn: [Ali Arham Mujahid](https://www.linkedin.com/in/ali-arham-mujahid/)
-- GitHub: [GitHub Profile](https://github.com/aliarham13)
 
 ---
 
 ## License
 
-A license has not yet been selected for this project. All rights and permissions remain with the copyright holder unless a license is added.
+A license has not yet been selected for this project.
+
+All rights and permissions remain with the copyright holder unless a license is added.
 
 ---
 
-<p align="center">
-  <strong>QueueLess — Less waiting. Better experiences.</strong>
-</p>
+\<p align="center">
+&#x20; \<strong>QueueLess — Less waiting. Better experiences.\</strong>
+\</p>
