@@ -1,10 +1,21 @@
 # QueueLess — Smart Queue Management Platform
 
-\<p align="center">   \<strong>Less waiting. Better experiences.\</strong> \</p>
+<p align="center">
+  <strong>Less waiting. Better experiences.</strong>
+</p>
 
-\<p align="center">   A digital queue management platform that helps businesses manage customer queues and gives customers real-time visibility into their waiting experience. \</p>
+<p align="center">
+  A digital queue management platform that helps businesses manage customer queues and gives customers real-time visibility into their waiting experience.
+</p>
 
-\<p align="center">   \<img src="[https://img.shields.io/badge/Python-3.12-blue?logo=python&logoColor=white](https://img.shields.io/badge/Python-3.12-blue?logo=python\&logoColor=white)" alt="Python 3.12" />   \<img src="[https://img.shields.io/badge/FastAPI-Backend-009688?logo=fastapi&logoColor=white](https://img.shields.io/badge/FastAPI-Backend-009688?logo=fastapi\&logoColor=white)" alt="FastAPI" />   \<img src="[https://img.shields.io/badge/PostgreSQL-Database-4169E1?logo=postgresql&logoColor=white](https://img.shields.io/badge/PostgreSQL-Database-4169E1?logo=postgresql\&logoColor=white)" alt="PostgreSQL" />   \<img src="[https://img.shields.io/badge/SQLAlchemy-2-red?logo=sqlalchemy&logoColor=white](https://img.shields.io/badge/SQLAlchemy-2-red?logo=sqlalchemy\&logoColor=white)" alt="SQLAlchemy" />   \<img src="[https://img.shields.io/badge/Tests-321%20Passed-success](https://img.shields.io/badge/Tests-321%20Passed-success)" alt="321 Tests Passed" />   \<img src="[https://img.shields.io/badge/Backend-MVP%20Complete-success](https://img.shields.io/badge/Backend-MVP%20Complete-success)" alt="Backend MVP Complete" /> \</p>
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.12-blue?logo=python&logoColor=white" alt="Python 3.12" />
+  <img src="https://img.shields.io/badge/FastAPI-Backend-009688?logo=fastapi&logoColor=white" alt="FastAPI" />
+  <img src="https://img.shields.io/badge/PostgreSQL-Database-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL" />
+  <img src="https://img.shields.io/badge/SQLAlchemy-2-red?logo=sqlalchemy&logoColor=white" alt="SQLAlchemy" />
+  <img src="https://img.shields.io/badge/Tests-321%20Passed-success" alt="321 Tests Passed" />
+  <img src="https://img.shields.io/badge/Backend-MVP%20Complete-success" alt="Backend MVP Complete" />
+</p>
 
 ---
 
@@ -51,7 +62,7 @@ QueueLess provides:
 
 ## Project Status
 
-\<badge color="success">Backend MVP Complete\</badge>
+![Backend MVP Complete](https://img.shields.io/badge/Backend-MVP%20Complete-success)
 
 The backend MVP has been implemented and verified using PostgreSQL.
 
@@ -62,7 +73,7 @@ The backend MVP has been implemented and verified using PostgreSQL.
 - Alembic reports no schema drift.
 - Current Alembic revision: `544a46f0cbc8`.
 
-The frontend design system and initial UI screens have been created in Stitch. Frontend implementation and integration with the backend are the next development steps.
+The frontend design system and initial application screens have been created in Stitch. Frontend implementation and integration with the backend are the next development steps.
 
 ---
 
@@ -226,24 +237,24 @@ Audit records are protected against normal SQLAlchemy ORM update and delete oper
 
 ## Technology Stack
 
-| Layer                   | Technology                    |
-| ----------------------- | ----------------------------- |
-| Backend Language        | Python 3.12                   |
-| API Framework           | FastAPI                       |
-| Database                | PostgreSQL                    |
-| ORM                     | SQLAlchemy 2                  |
-| Database Migrations     | Alembic                       |
-| Data Validation         | Pydantic                      |
-| Authentication          | JWT and opaque refresh tokens |
-| Password Hashing        | Argon2                        |
-| Email Delivery          | AWS SES                       |
-| Real-Time Communication | WebSockets                    |
-| Testing                 | Pytest                        |
-| HTTP Testing            | HTTPX / FastAPI TestClient    |
-| Frontend                | Next.js                       |
-| Frontend Language       | TypeScript                    |
-| Styling                 | Tailwind CSS                  |
-| UI/UX Design            | Stitch                        |
+| Layer | Technology |
+|---|---|
+| Backend Language | Python 3.12 |
+| API Framework | FastAPI |
+| Database | PostgreSQL |
+| ORM | SQLAlchemy 2 |
+| Database Migrations | Alembic |
+| Data Validation | Pydantic |
+| Authentication | JWT and opaque refresh tokens |
+| Password Hashing | Argon2 |
+| Email Delivery | AWS SES |
+| Real-Time Communication | WebSockets |
+| Testing | Pytest |
+| HTTP Testing | HTTPX / FastAPI TestClient |
+| Frontend | Next.js |
+| Frontend Language | TypeScript |
+| Styling | Tailwind CSS |
+| UI/UX Design | Stitch |
 
 ---
 
@@ -285,17 +296,17 @@ flowchart TB
 
 ### Architecture Responsibilities
 
-| Layer        | Responsibility                                                 |
-| ------------ | -------------------------------------------------------------- |
-| API Routes   | HTTP endpoints and request/response handling                   |
+| Layer | Responsibility |
+|---|---|
+| API Routes | HTTP endpoints and request/response handling |
 | Dependencies | Authentication, authorization, and shared request dependencies |
-| Schemas      | Request validation and response serialization                  |
-| Services     | Application logic and business operations                      |
-| Models       | Database table definitions and relationships                   |
-| Database     | Persistent application data                                    |
-| WebSockets   | Real-time queue communication                                  |
-| Scheduling   | Recurring and one-time queue session generation                |
-| AWS SES      | Email delivery and verification                                |
+| Schemas | Request validation and response serialization |
+| Services | Application logic and business operations |
+| Models | Database table definitions and relationships |
+| Database | Persistent application data |
+| WebSockets | Real-time queue communication |
+| Scheduling | Recurring and one-time queue session generation |
+| AWS SES | Email delivery and verification |
 
 ---
 
@@ -358,16 +369,16 @@ http://localhost:8000/api/v1
 
 ### Authentication Endpoints
 
-| Method | Endpoint                    | Description                                       |
-| ------ | --------------------------- | ------------------------------------------------- |
-| POST   | `/auth/register`            | Register a user                                   |
-| POST   | `/auth/verify-email`        | Verify email address                              |
-| POST   | `/auth/resend-verification` | Resend verification email                         |
-| POST   | `/auth/login`               | Authenticate user                                 |
-| POST   | `/auth/refresh`             | Rotate refresh token and issue a new access token |
-| GET    | `/auth/me`                  | Get authenticated user                            |
-| POST   | `/auth/logout`              | Logout current session                            |
-| POST   | `/auth/logout-all`          | Logout all sessions                               |
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/auth/register` | Register a user |
+| POST | `/auth/verify-email` | Verify email address |
+| POST | `/auth/resend-verification` | Resend verification email |
+| POST | `/auth/login` | Authenticate user |
+| POST | `/auth/refresh` | Rotate refresh token and issue a new access token |
+| GET | `/auth/me` | Get authenticated user |
+| POST | `/auth/logout` | Logout current session |
+| POST | `/auth/logout-all` | Logout all sessions |
 
 ### Other API Capabilities
 
@@ -537,9 +548,9 @@ The test suite covers:
 ### Latest Verified Test Results
 
 | Result | Count |
-| ------ | ----: |
-| Passed |   321 |
-| Failed |     0 |
+|---|---:|
+| Passed | 321 |
+| Failed | 0 |
 
 The reported verification was executed against PostgreSQL using:
 
@@ -690,6 +701,6 @@ All rights and permissions remain with the copyright holder unless a license is 
 
 ---
 
-\<p align="center">
-&#x20; \<strong>QueueLess — Less waiting. Better experiences.\</strong>
-\</p>
+<p align="center">
+  <strong>QueueLess — Less waiting. Better experiences.</strong>
+</p>
