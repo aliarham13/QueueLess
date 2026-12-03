@@ -1,6 +1,6 @@
 "use client";
 
-import { useTheme, type ThemeMode } from "@/components/theme-provider";
+import { useTheme, type ThemeMode } from "@/components/theme/theme-provider";
 
 const options: {
   value: ThemeMode;

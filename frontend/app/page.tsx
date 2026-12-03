@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import { ThemeSwitcher } from "@/components/theme-switcher";
+import { ThemeSwitcher } from "@/components/theme/theme-switcher";
 
 const workflowSteps = [
   {
