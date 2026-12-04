@@ -54,11 +54,13 @@ const settingsNavigation = [
     label: "Business Settings",
     icon: "storefront",
     href: "/business-settings",
+    available: true,
   },
   {
     label: "Account Settings",
     icon: "manage_accounts",
     href: "/account-settings",
+    available: false,
   },
 ];
 
@@ -153,27 +155,57 @@ function NavigationContent({
           aria-label="Settings navigation"
           className="flex flex-col gap-1"
         >
-          {settingsNavigation.map((item) => (
+        {settingsNavigation.map((item) => {
+        const active = pathname === item.href;
+
+        if (!item.available) {
+            return (
             <div
-              key={item.href}
-              aria-disabled="true"
-              title="This section is coming in the next implementation phase."
-              className="flex cursor-not-allowed items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-muted-subtle opacity-65"
+                key={item.href}
+                aria-disabled="true"
+                title="This section is coming in the next implementation phase."
+                className="flex cursor-not-allowed items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-muted-subtle opacity-65"
             >
-              <span
+                <span
                 className="material-symbols-outlined text-[19px]"
                 aria-hidden="true"
-              >
+                >
                 {item.icon}
-              </span>
+                </span>
 
-              <span className="flex-1">{item.label}</span>
+                <span className="flex-1">{item.label}</span>
 
-              <span className="text-[9px] font-semibold uppercase tracking-wide">
+                <span className="text-[9px] font-semibold uppercase tracking-wide">
                 Soon
-              </span>
+                </span>
             </div>
-          ))}
+            );
+        }
+
+        return (
+            <Link
+            key={item.href}
+            href={item.href}
+            onClick={onNavigate}
+            aria-current={active ? "page" : undefined}
+            className={[
+                "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition-all duration-200",
+                active
+                ? "bg-primary/10 text-primary dark:bg-primary/15"
+                : "text-muted hover:bg-surface hover:text-foreground",
+            ].join(" ")}
+            >
+            <span
+                className="material-symbols-outlined text-[19px]"
+                aria-hidden="true"
+            >
+                {item.icon}
+            </span>
+
+            {item.label}
+            </Link>
+        );
+        })}
         </nav>
       </div>
     </>
@@ -234,8 +266,22 @@ export function BusinessAppShell({
 
     void loadBusinessName();
 
+    const handleBusinessProfileUpdate = () => {
+    void loadBusinessName();
+    };
+
+    window.addEventListener(
+    "queueless:business-profile-updated",
+    handleBusinessProfileUpdate,
+    );
+
     return () => {
-      active = false;
+    active = false;
+
+    window.removeEventListener(
+        "queueless:business-profile-updated",
+        handleBusinessProfileUpdate,
+    );
     };
   }, [isOnboardingRoute]);
 
@@ -270,12 +316,14 @@ export function BusinessAppShell({
     return <>{children}</>;
   }
 
-  const pageTitle =
+    const pageTitle =
     pathname === "/dashboard"
-      ? "Dashboard"
-      : pathname.startsWith("/queues")
-        ? "Queues"
-        : "Workspace";
+        ? "Dashboard"
+        : pathname === "/business-settings"
+        ? "Business Settings"
+        : pathname.startsWith("/queues")
+            ? "Queues"
+            : "Workspace";
 
   const initials = (user?.full_name ?? "QueueLess")
     .split(/\s+/)
