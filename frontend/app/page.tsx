@@ -1,3 +1,4 @@
+
 import Link from "next/link";
 
 import { ThemeSwitcher } from "@/components/theme/theme-switcher";
@@ -240,7 +241,10 @@ export default function Home() {
               Sign in
             </Link>
 
-            <Link href="/register" className="ql-button-primary">
+            <Link
+              href="/register"
+              className="ql-button ql-button-primary"
+            >
               Get started
             </Link>
           </div>
@@ -269,7 +273,10 @@ export default function Home() {
             </p>
 
             <div className="mt-8 flex flex-wrap justify-center gap-3">
-              <Link href="/register" className="ql-button-primary">
+              <Link
+                href="/register"
+                className="ql-button ql-button-primary"
+              >
                 Create business account
                 <span className="material-symbols-outlined text-lg">
                   arrow_forward
@@ -278,7 +285,7 @@ export default function Home() {
 
               <Link
                 href="#how-it-works"
-                className="ql-button-secondary"
+                className="ql-button ql-button-secondary"
               >
                 Explore how it works
               </Link>

@@ -1,7 +1,9 @@
+
 import type { Metadata } from "next";
 
 import { ThemeProvider } from "@/components/theme/theme-provider";
 import { AuthProvider } from "@/components/auth/auth-provider";
+import { CustomerAuthProvider } from "@/components/customer/customer-auth-provider";
 
 import "./globals.css";
 
@@ -95,7 +97,9 @@ export default function RootLayout({
       <body>
         <ThemeProvider>
           <AuthProvider>
-            {children}
+            <CustomerAuthProvider>
+              {children}
+            </CustomerAuthProvider>
           </AuthProvider>
         </ThemeProvider>
       </body>
