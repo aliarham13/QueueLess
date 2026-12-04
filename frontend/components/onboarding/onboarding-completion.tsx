@@ -1,4 +1,3 @@
-
 "use client";
 
 import Link from "next/link";
@@ -17,7 +16,10 @@ interface Business {
 }
 
 export function OnboardingCompletion() {
-  const [business, setBusiness] = useState<Business | null>(null);
+  const [business, setBusiness] = useState<Business | null>(
+    null,
+  );
+
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -26,9 +28,12 @@ export function OnboardingCompletion() {
 
     async function loadBusiness() {
       try {
-        const result = await apiRequest<Business>("/businesses/me", {
-          method: "GET",
-        });
+        const result = await apiRequest<Business>(
+          "/businesses/me",
+          {
+            method: "GET",
+          },
+        );
 
         if (active) {
           setBusiness(result);
@@ -106,7 +111,9 @@ export function OnboardingCompletion() {
             Business profile
           </p>
 
-          <p className="mt-3 font-semibold">{business.name}</p>
+          <p className="mt-3 font-semibold">
+            {business.name}
+          </p>
 
           <p className="mt-1 text-sm text-[#747B8B] dark:text-[#A3A3A3]">
             {business.category}
@@ -120,10 +127,10 @@ export function OnboardingCompletion() {
         </div>
 
         <Link
-          href="/"
+          href="/dashboard"
           className="mt-8 flex w-full items-center justify-center rounded-lg bg-[#00288E] px-5 py-3.5 text-sm font-semibold text-white transition hover:bg-[#1E40AF] dark:bg-[#93B4FF] dark:text-[#0A1E5E] dark:hover:bg-[#B5CCFF]"
         >
-          Continue to QueueLess
+          Go to dashboard
         </Link>
       </section>
     </main>

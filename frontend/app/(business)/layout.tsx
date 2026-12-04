@@ -1,7 +1,7 @@
-
 import type { ReactNode } from "react";
 
 import { ProtectedRoute } from "@/components/auth/protected-route";
+import { BusinessAppShell } from "@/components/business-app-shell";
 
 export default function BusinessLayout({
   children,
@@ -10,7 +10,9 @@ export default function BusinessLayout({
 }) {
   return (
     <ProtectedRoute>
-      {children}
+      <BusinessAppShell>
+        {children}
+      </BusinessAppShell>
     </ProtectedRoute>
   );
 }

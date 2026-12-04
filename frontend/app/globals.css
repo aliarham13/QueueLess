@@ -29,6 +29,12 @@
   --color-success: #0F766E;
   --color-warning: #B45309;
   --color-danger: #BA1A1A;
+
+  --motion-fast: 140ms;
+  --motion-normal: 200ms;
+  --motion-slow: 280ms;
+
+  --motion-easing: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
 /* =========================================
@@ -100,7 +106,9 @@
 }
 
 html {
+  min-height: 100%;
   scroll-behavior: smooth;
+  background-color: var(--color-background);
 }
 
 body {
@@ -115,6 +123,10 @@ body {
 
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+
+  transition:
+    background-color var(--motion-normal) var(--motion-easing),
+    color var(--motion-normal) var(--motion-easing);
 }
 
 button,
@@ -128,6 +140,10 @@ button {
   cursor: pointer;
 }
 
+button:disabled {
+  cursor: not-allowed;
+}
+
 a {
   color: inherit;
   text-decoration: none;
@@ -136,6 +152,64 @@ a {
 ::selection {
   background: var(--color-primary);
   color: var(--color-primary-foreground);
+}
+
+/* =========================================
+   Global Interaction States
+========================================= */
+
+button:not(:disabled) {
+  transition:
+    color var(--motion-normal) var(--motion-easing),
+    background-color var(--motion-normal) var(--motion-easing),
+    border-color var(--motion-normal) var(--motion-easing),
+    box-shadow var(--motion-normal) var(--motion-easing),
+    opacity var(--motion-normal) var(--motion-easing),
+    transform var(--motion-fast) var(--motion-easing),
+    filter var(--motion-normal) var(--motion-easing);
+}
+
+button:not(:disabled):hover {
+  filter: brightness(1.035);
+}
+
+button:not(:disabled):active {
+  transform: scale(0.98);
+}
+
+button:disabled {
+  transition:
+    opacity var(--motion-normal) var(--motion-easing),
+    background-color var(--motion-normal) var(--motion-easing);
+}
+
+a[href] {
+  transition:
+    color var(--motion-normal) var(--motion-easing),
+    background-color var(--motion-normal) var(--motion-easing),
+    border-color var(--motion-normal) var(--motion-easing),
+    box-shadow var(--motion-normal) var(--motion-easing),
+    opacity var(--motion-normal) var(--motion-easing),
+    transform var(--motion-fast) var(--motion-easing);
+}
+
+input,
+textarea,
+select {
+  transition:
+    border-color var(--motion-normal) var(--motion-easing),
+    background-color var(--motion-normal) var(--motion-easing),
+    color var(--motion-normal) var(--motion-easing),
+    box-shadow var(--motion-normal) var(--motion-easing);
+}
+
+button:focus-visible,
+a[href]:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 3px;
 }
 
 /* =========================================
@@ -166,48 +240,122 @@ a {
     background: var(--color-surface);
     border: 1px solid var(--color-border);
     border-radius: 12px;
+
+    transition:
+      border-color var(--motion-normal) var(--motion-easing),
+      box-shadow var(--motion-normal) var(--motion-easing),
+      background-color var(--motion-normal) var(--motion-easing);
   }
 
-  .ql-button-primary {
+  .ql-button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 8px;
 
-    min-height: 44px;
-    padding: 10px 20px;
+    min-height: 42px;
+    padding: 9px 16px;
 
     border: 1px solid transparent;
     border-radius: 8px;
 
-    background: var(--color-primary);
-    color: var(--color-primary-foreground);
-
     font-family: "Instrument Sans", sans-serif;
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 600;
 
     transition:
-      background-color 100ms ease-out,
-      transform 100ms ease-out;
+      color var(--motion-normal) var(--motion-easing),
+      background-color var(--motion-normal) var(--motion-easing),
+      border-color var(--motion-normal) var(--motion-easing),
+      box-shadow var(--motion-normal) var(--motion-easing),
+      transform var(--motion-fast) var(--motion-easing),
+      opacity var(--motion-normal) var(--motion-easing);
   }
 
-  .ql-button-primary:hover {
+  .ql-button:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgb(19 27 46 / 9%);
+  }
+
+  .ql-button:active:not(:disabled) {
+    transform: translateY(0) scale(0.98);
+    box-shadow: none;
+  }
+
+  .ql-button:disabled {
+    opacity: 0.55;
+    box-shadow: none;
+    transform: none;
+  }
+
+  .ql-button-primary {
+    background: var(--color-primary);
+    color: var(--color-primary-foreground);
+  }
+
+  .ql-button-primary:hover:not(:disabled) {
     filter: brightness(1.08);
   }
 
-  .ql-button-primary:active {
-    transform: scale(0.98);
+  .ql-button-secondary {
+    border-color: var(--color-border);
+    background: var(--color-surface);
+    color: var(--color-foreground);
   }
 
-  .ql-button-secondary {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
+  .ql-button-secondary:hover:not(:disabled) {
+    background: var(--color-surface-muted);
+  }
 
+  .ql-button-warning {
+    border-color: color-mix(
+      in srgb,
+      var(--color-warning) 30%,
+      transparent
+    );
+    background: var(--color-surface);
+    color: var(--color-warning);
+  }
+
+  .ql-button-warning:hover:not(:disabled) {
+    background: color-mix(
+      in srgb,
+      var(--color-warning) 10%,
+      var(--color-surface)
+    );
+  }
+
+  .ql-button-danger {
+    background: var(--color-danger);
+    color: #FFFFFF;
+  }
+
+  .ql-button-danger:hover:not(:disabled) {
+    filter: brightness(1.08);
+  }
+
+  .ql-button-success {
+    border-color: color-mix(
+      in srgb,
+      var(--color-success) 30%,
+      transparent
+    );
+    background: var(--color-surface);
+    color: var(--color-success);
+  }
+
+  .ql-button-success:hover:not(:disabled) {
+    background: color-mix(
+      in srgb,
+      var(--color-success) 10%,
+      var(--color-surface)
+    );
+  }
+
+  .ql-input {
+    width: 100%;
     min-height: 44px;
-    padding: 10px 20px;
+    padding: 10px 13px;
 
     border: 1px solid var(--color-border);
     border-radius: 8px;
@@ -215,12 +363,86 @@ a {
     background: var(--color-surface);
     color: var(--color-foreground);
 
-    font-size: 14px;
-    font-weight: 600;
+    outline: none;
+
+    transition:
+      border-color var(--motion-normal) var(--motion-easing),
+      box-shadow var(--motion-normal) var(--motion-easing),
+      background-color var(--motion-normal) var(--motion-easing);
   }
 
-  .ql-button-secondary:hover {
-    background: var(--color-surface-muted);
+  .ql-input::placeholder {
+    color: var(--color-muted-subtle);
+  }
+
+  .ql-input:hover:not(:disabled) {
+    border-color: color-mix(
+      in srgb,
+      var(--color-primary) 50%,
+      var(--color-border)
+    );
+  }
+
+  .ql-input:focus {
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 3px color-mix(
+      in srgb,
+      var(--color-primary) 15%,
+      transparent
+    );
+  }
+
+  .ql-date-control {
+    color-scheme: light;
+    accent-color: var(--color-primary);
+    cursor: pointer;
+  }
+
+  :root[data-theme="dark"] .ql-date-control {
+    color-scheme: dark;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme]) .ql-date-control {
+      color-scheme: dark;
+    }
+  }
+
+  .ql-date-control::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.72;
+    transition:
+      opacity var(--motion-normal) var(--motion-easing),
+      transform var(--motion-normal) var(--motion-easing);
+  }
+
+  .ql-date-control:hover::-webkit-calendar-picker-indicator {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+
+  .ql-date-control::-webkit-datetime-edit {
+    padding-block: 2px;
+  }
+
+  .ql-page-enter {
+    animation: ql-page-enter var(--motion-slow) var(--motion-easing) both;
+  }
+}
+
+/* =========================================
+   Page Transitions
+========================================= */
+
+@keyframes ql-page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 
@@ -233,6 +455,10 @@ a {
     padding-inline: 16px;
   }
 }
+
+/* =========================================
+   Reduced Motion
+========================================= */
 
 @media (prefers-reduced-motion: reduce) {
   *,
