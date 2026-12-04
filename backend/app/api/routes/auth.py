@@ -1,6 +1,6 @@
-
 from datetime import datetime, timezone
 from uuid import UUID
+import logging
 
 from fastapi import (
     APIRouter,
@@ -13,6 +13,7 @@ from fastapi import (
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
+
 from app.schemas.auth import (
     RegisterRequest,
     RegisterResponse,
@@ -22,7 +23,10 @@ from app.schemas.auth import (
     LoginRequest,
     LoginResponse,
     AuthenticatedUserResponse,
+    ForgotPasswordRequest,
+    ResetPasswordRequest,
 )
+
 from app.services.auth import (
     EmailAlreadyRegisteredError,
     InvalidFullNameError,
@@ -40,12 +44,20 @@ from app.services.auth import (
     refresh_access_token,
     logout_user,
     logout_all_user_sessions,
+    InvalidPasswordResetTokenError,
+    request_password_reset,
+    reset_user_password,
 )
+
+from app.services.password import PasswordPolicyError
+
 from app.services.email import (
     EmailConfigurationError,
     EmailDeliveryError,
     send_verification_email,
+    send_password_reset_email,
 )
+
 from settings import settings
 
 from app.api.dependencies import (
@@ -56,6 +68,8 @@ from app.api.dependencies import (
 
 
 router = APIRouter()
+
+logger = logging.getLogger(__name__)
 
 
 def _send_verification_email(
@@ -71,6 +85,22 @@ def _send_verification_email(
     send_verification_email(
         recipient_email=recipient_email,
         verification_url=verification_url,
+    )
+
+
+def _send_password_reset_email(
+    recipient_email: str,
+    reset_token: str,
+) -> None:
+
+    reset_url = (
+        f"{settings.frontend_url.rstrip('/')}"
+        f"/reset-password?token={reset_token}"
+    )
+
+    send_password_reset_email(
+        recipient_email=recipient_email,
+        reset_url=reset_url,
     )
 
 
@@ -122,6 +152,12 @@ def register(
         )
 
     except InvalidFullNameError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(error),
+        ) from error
+
+    except PasswordPolicyError as error:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(error),
@@ -410,4 +446,81 @@ def logout_all(
 
     return MessageResponse(
         message="You have been logged out from all devices."
+    )
+
+
+@router.post(
+    "/forgot-password",
+    response_model=MessageResponse,
+)
+def forgot_password(
+    data: ForgotPasswordRequest,
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+
+    generic_message = (
+        "If an active, verified account exists for that email, "
+        "a password reset link will be sent shortly."
+    )
+
+    result = request_password_reset(
+        db=db,
+        email=str(data.email),
+    )
+
+    if result is None:
+        return MessageResponse(message=generic_message)
+
+    user, reset_token = result
+
+    try:
+        _send_password_reset_email(
+            recipient_email=user.email,
+            reset_token=reset_token,
+        )
+
+    except (EmailConfigurationError, EmailDeliveryError):
+        logger.exception(
+            "Password reset email delivery failed."
+        )
+
+    return MessageResponse(message=generic_message)
+
+
+@router.post(
+    "/reset-password",
+    response_model=MessageResponse,
+)
+def reset_password(
+    data: ResetPasswordRequest,
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+
+    try:
+        reset_user_password(
+            db=db,
+            token=data.token,
+            new_password=data.password,
+        )
+
+    except InvalidPasswordResetTokenError as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "The password reset link is invalid, expired, "
+                "or has already been used."
+            ),
+        ) from error
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(error),
+        ) from error
+
+    return MessageResponse(
+        message=(
+            "Your password has been reset successfully. "
+            "Please log in using your new password."
+        )
     )

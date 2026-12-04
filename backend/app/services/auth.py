@@ -1,4 +1,3 @@
-
 import hashlib
 import secrets
 
@@ -16,8 +15,13 @@ from app.db.models.user import (
     EmailVerificationToken,
     RefreshToken,
     BlacklistedToken,
+    PasswordResetToken,
 )
-from app.services.password import hash_password, verify_password
+from app.services.password import (
+    hash_password,
+    verify_password,
+    validate_password,
+)
 from settings import settings
 
 
@@ -57,6 +61,10 @@ class RefreshTokenReuseDetectedError(Exception):
     pass
 
 
+class InvalidPasswordResetTokenError(Exception):
+    pass
+
+
 def _hash_token(token: str) -> str:
     return hashlib.sha256(
         token.encode("utf-8")
@@ -81,6 +89,8 @@ def register_user(
 
     if not full_name:
         raise InvalidFullNameError("Full name cannot be empty.")
+
+    validate_password(password)
 
     if len(password.encode("utf-8")) > 1024:
         raise ValueError("Password is too long.")
@@ -160,7 +170,6 @@ def verify_email(
     now = datetime.now(timezone.utc)
 
     try:
-        # First find the user associated with this token.
         user_id = db.scalar(
             select(EmailVerificationToken.user_id).where(
                 EmailVerificationToken.token_hash == token_hash
@@ -172,7 +181,6 @@ def verify_email(
                 "The verification link is invalid or has expired."
             )
 
-        # Always acquire the user lock before the token lock.
         user = db.scalar(
             select(User)
             .where(User.id == user_id)
@@ -253,7 +261,6 @@ def resend_verification_token(
             if now - latest_token.created_at < cooldown:
                 raise VerificationResendCooldownError()
 
-        # Invalidate every previous unused verification token.
         db.execute(
             update(EmailVerificationToken)
             .where(
@@ -283,6 +290,168 @@ def resend_verification_token(
         db.refresh(user)
 
         return user, verification_token
+
+    except Exception:
+        db.rollback()
+        raise
+
+
+def request_password_reset(
+    db: Session,
+    email: str,
+) -> tuple[User, str] | None:
+
+    email = email.strip().lower()
+    now = datetime.now(timezone.utc)
+
+    try:
+        user = db.scalar(
+            select(User)
+            .where(User.email == email)
+            .with_for_update()
+        )
+
+        if (
+            user is None
+            or not user.is_active
+            or not user.is_email_verified
+        ):
+            db.rollback()
+            return None
+
+        latest_token = db.scalar(
+            select(PasswordResetToken)
+            .where(PasswordResetToken.user_id == user.id)
+            .order_by(PasswordResetToken.created_at.desc())
+            .limit(1)
+        )
+
+        if latest_token is not None:
+            cooldown = timedelta(
+                seconds=settings.password_reset_resend_cooldown_seconds
+            )
+
+            if now - latest_token.created_at < cooldown:
+                db.rollback()
+                return None
+
+        db.execute(
+            update(PasswordResetToken)
+            .where(
+                PasswordResetToken.user_id == user.id,
+                PasswordResetToken.used_at.is_(None),
+            )
+            .values(used_at=now)
+        )
+
+        raw_token = secrets.token_urlsafe(32)
+        token_hash = _hash_token(raw_token)
+
+        reset_token = PasswordResetToken(
+            user_id=user.id,
+            token_hash=token_hash,
+            expires_at=now + timedelta(
+                minutes=settings.password_reset_expire_minutes
+            ),
+        )
+
+        db.add(reset_token)
+        db.commit()
+
+        return user, raw_token
+
+    except Exception:
+        db.rollback()
+        raise
+
+
+def reset_user_password(
+    db: Session,
+    token: str,
+    new_password: str,
+) -> None:
+
+    now = datetime.now(timezone.utc)
+    token_hash = _hash_token(token)
+
+    if len(new_password.encode("utf-8")) > 1024:
+        raise ValueError("Password is too long.")
+
+    try:
+        user_id = db.scalar(
+            select(PasswordResetToken.user_id).where(
+                PasswordResetToken.token_hash == token_hash
+            )
+        )
+
+        if user_id is None:
+            raise InvalidPasswordResetTokenError()
+
+        # Always lock the user before locking the reset token.
+        user = db.scalar(
+            select(User)
+            .where(User.id == user_id)
+            .with_for_update()
+        )
+
+        if (
+            user is None
+            or not user.is_active
+            or not user.is_email_verified
+        ):
+            raise InvalidPasswordResetTokenError()
+
+        reset_token = db.scalar(
+            select(PasswordResetToken)
+            .where(
+                PasswordResetToken.token_hash == token_hash,
+                PasswordResetToken.user_id == user.id,
+            )
+            .with_for_update()
+        )
+
+        if (
+            reset_token is None
+            or reset_token.used_at is not None
+            or reset_token.expires_at <= now
+        ):
+            raise InvalidPasswordResetTokenError()
+
+        # Do not allow the user to reuse their current password.
+        if verify_password(new_password, user.password_hash):
+            raise ValueError(
+                "Your new password must be different from your current password."
+            )
+
+        # Enforce the same password policy as registration.
+        validate_password(new_password)
+
+        user.password_hash = hash_password(new_password)
+
+        # Invalidate all previously issued access tokens.
+        user.token_version += 1
+
+        # Revoke all refresh-token sessions.
+        db.execute(
+            update(RefreshToken)
+            .where(
+                RefreshToken.user_id == user.id,
+                RefreshToken.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )
+
+        # Consume the reset token and invalidate any other reset links.
+        db.execute(
+            update(PasswordResetToken)
+            .where(
+                PasswordResetToken.user_id == user.id,
+                PasswordResetToken.used_at.is_(None),
+            )
+            .values(used_at=now)
+        )
+
+        db.commit()
 
     except Exception:
         db.rollback()
@@ -392,7 +561,6 @@ def refresh_access_token(
         if refresh_token is None:
             raise InvalidRefreshTokenError()
 
-        # A previously used or revoked token indicates possible reuse.
         if (
             refresh_token.used_at is not None
             or refresh_token.revoked_at is not None
@@ -406,7 +574,6 @@ def refresh_access_token(
                 .values(revoked_at=now)
             )
 
-            # Commit the family revocation before raising the error.
             db.commit()
 
             raise RefreshTokenReuseDetectedError()
@@ -448,7 +615,6 @@ def refresh_access_token(
         db.add(new_refresh_token)
         db.flush()
 
-        # Mark the previous token as consumed and link its replacement.
         refresh_token.used_at = now
         refresh_token.replaced_by_id = new_refresh_token.id
 
@@ -479,7 +645,6 @@ def logout_user(
     now = datetime.now(timezone.utc)
 
     try:
-        # Blacklist the current access token.
         db.add(
             BlacklistedToken(
                 jti=token_id,
@@ -488,7 +653,6 @@ def logout_user(
             )
         )
 
-        # Revoke every refresh token belonging to this session.
         db.execute(
             update(RefreshToken)
             .where(
@@ -514,7 +678,6 @@ def logout_all_user_sessions(
     now = datetime.now(timezone.utc)
 
     try:
-        # Atomically invalidate all previously issued access tokens.
         db.execute(
             update(User)
             .where(User.id == user_id)
@@ -523,7 +686,6 @@ def logout_all_user_sessions(
             )
         )
 
-        # Revoke every refresh-token family belonging to this user.
         db.execute(
             update(RefreshToken)
             .where(

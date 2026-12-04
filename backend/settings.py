@@ -58,7 +58,18 @@ class Settings(BaseSettings):
     )
         # Real-time queue updates
     queue_realtime_enabled: bool = True
-    
+
+    # Password reset
+    password_reset_expire_minutes: int = Field(
+        default=30,
+        gt=0,
+    )
+
+    password_reset_resend_cooldown_seconds: int = Field(
+        default=60,
+        gt=0,
+    )
+        
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
