@@ -1,4 +1,3 @@
-
 "use client";
 
 import Link from "next/link";
@@ -48,10 +47,27 @@ interface QueueTemplate {
 
 interface QueueSchedule {
   id: string;
+  business_id: string;
   name: string;
   timezone: string;
   schedule_type: "recurring" | "one_time";
+  is_active: boolean;
+  revoked_at: string | null;
   one_time_starts_at: string | null;
+}
+
+interface QueueSession {
+  id: string;
+  business_id: string;
+  schedule_id: string;
+  session_date: string;
+  starts_at: string;
+  ends_at: string;
+  status: QueueStatus;
+  started_at: string | null;
+  completed_at: string | null;
+  ended_at: string | null;
+  ended_reason: string | null;
 }
 
 interface SessionQueue {
@@ -168,16 +184,10 @@ function formatDateTime(
     timeZone: timezone,
     day: "numeric",
     month: "short",
+    year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
   }).format(date);
-}
-
-function formatTime(
-  value: string,
-  timezone: string,
-): string {
-  return formatDateTime(value, timezone);
 }
 
 function formatTokenNumber(tokenNumber: number): string {
@@ -277,27 +287,26 @@ function StatusBadge({
 }: {
   status: QueueStatus | TokenStatus;
 }) {
-  const label =
-    status in {
-      scheduled: true,
-      active: true,
-      paused: true,
-      completed: true,
-      ended: true,
-      cancelled: true,
-    }
-      ? getQueueStatusLabel(status as QueueStatus)
-      : getTokenStatusLabel(status as TokenStatus);
+  const queueStatuses: QueueStatus[] = [
+    "scheduled",
+    "active",
+    "paused",
+    "completed",
+    "ended",
+    "cancelled",
+  ];
 
-  const className =
-    status in {
-      scheduled: true,
-      active: true,
-      paused: true,
-      ended: true,
-    }
-      ? queueStatusClass(status as QueueStatus)
-      : tokenStatusClass(status as TokenStatus);
+  const isQueueStatus = queueStatuses.includes(
+    status as QueueStatus,
+  );
+
+  const label = isQueueStatus
+    ? getQueueStatusLabel(status as QueueStatus)
+    : getTokenStatusLabel(status as TokenStatus);
+
+  const className = isQueueStatus
+    ? queueStatusClass(status as QueueStatus)
+    : tokenStatusClass(status as TokenStatus);
 
   return (
     <span
@@ -376,6 +385,9 @@ export function QueueOperations({
   const [schedule, setSchedule] =
     useState<QueueSchedule | null>(null);
 
+  const [session, setSession] =
+    useState<QueueSession | null>(null);
+
   const [sessionQueue, setSessionQueue] =
     useState<SessionQueue | null>(null);
 
@@ -413,23 +425,60 @@ export function QueueOperations({
       "disconnected",
     );
 
+  const requestVersionRef = useRef(0);
+  const queueDataRequestRef = useRef(0);
+
+  const activeSessionQueueIdRef = useRef<string | null>(
+    null,
+  );
+
   const websocketRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
-  const requestVersionRef = useRef(0);
+
+  /* -------------------------------------------------------
+     Load current queue data
+  ------------------------------------------------------- */
 
   const loadQueueData = useCallback(
     async (
       currentSessionQueueId: string,
       isRefresh = false,
     ) => {
+      if (
+        activeSessionQueueIdRef.current !==
+        currentSessionQueueId
+      ) {
+        return;
+      }
+
+      const requestVersion = ++queueDataRequestRef.current;
+
       if (isRefresh) {
         setRefreshing(true);
       }
 
       try {
-        const [queue, queueTokens] = await Promise.all([
-          apiRequest<SessionQueue>(
-            `/queues/session-queues/${currentSessionQueueId}`,
+        const queue = await apiRequest<SessionQueue>(
+          `/queues/session-queues/${currentSessionQueueId}`,
+          { method: "GET" },
+        );
+
+        const [
+          loadedTemplate,
+          loadedSchedule,
+          parentSession,
+          queueTokens,
+        ] = await Promise.all([
+          apiRequest<QueueTemplate>(
+            `/queues/templates/${templateId}`,
+            { method: "GET" },
+          ),
+          apiRequest<QueueSchedule>(
+            `/queues/schedules/${template?.schedule_id}`,
+            { method: "GET" },
+          ),
+          apiRequest<QueueSession>(
+            `/queues/sessions/${queue.session_id}`,
             { method: "GET" },
           ),
           apiRequest<QueueToken[]>(
@@ -438,7 +487,18 @@ export function QueueOperations({
           ),
         ]);
 
+        if (
+          activeSessionQueueIdRef.current !==
+            currentSessionQueueId ||
+          requestVersion !== queueDataRequestRef.current
+        ) {
+          return;
+        }
+
         setSessionQueue(queue);
+        setTemplate(loadedTemplate);
+        setSchedule(loadedSchedule);
+        setSession(parentSession);
 
         setTokens(
           queueTokens.slice().sort((a, b) => {
@@ -448,12 +508,20 @@ export function QueueOperations({
 
         setError("");
       } catch (loadError) {
-        setError(errorMessage(loadError));
+        if (
+          activeSessionQueueIdRef.current ===
+            currentSessionQueueId &&
+          requestVersion === queueDataRequestRef.current
+        ) {
+          setError(errorMessage(loadError));
+        }
       } finally {
-        setRefreshing(false);
+        if (requestVersion === queueDataRequestRef.current) {
+          setRefreshing(false);
+        }
       }
     },
-    [],
+    [templateId, template?.schedule_id],
   );
 
   /* -------------------------------------------------------
@@ -466,6 +534,15 @@ export function QueueOperations({
     async function loadConfiguration() {
       setLoading(true);
       setError("");
+
+      activeSessionQueueIdRef.current = null;
+      queueDataRequestRef.current += 1;
+
+      setTemplate(null);
+      setSchedule(null);
+      setSession(null);
+      setSessionQueue(null);
+      setTokens([]);
 
       try {
         const loadedTemplate =
@@ -505,11 +582,14 @@ export function QueueOperations({
 
     return () => {
       active = false;
+      activeSessionQueueIdRef.current = null;
+      requestVersionRef.current += 1;
+      queueDataRequestRef.current += 1;
     };
   }, [templateId]);
 
   /* -------------------------------------------------------
-     Generate or load session for selected date
+     Load existing session before generating a new one
   ------------------------------------------------------- */
 
   const loadSession = useCallback(async () => {
@@ -519,29 +599,87 @@ export function QueueOperations({
 
     const requestVersion = ++requestVersionRef.current;
 
+    activeSessionQueueIdRef.current = null;
+    queueDataRequestRef.current += 1;
+
     setSessionLoading(true);
+    setRefreshing(false);
     setError("");
+
+    setSession(null);
     setSessionQueue(null);
     setTokens([]);
 
     try {
-      const session = await apiRequest<{
-        id: string;
-        session_date: string;
-      }>(
-        `/queues/schedules/${schedule.id}/sessions/generate?session_date=${encodeURIComponent(selectedDate)}`,
-        {
-          method: "POST",
-        },
-      );
+      /*
+       * Always look for an existing session first.
+       *
+       * This is essential for deactivated and revoked queues:
+       * their existing sessions remain accessible, but the
+       * backend correctly refuses to generate new sessions.
+       */
+      const existingSessions =
+        await apiRequest<QueueSession[]>(
+          `/queues/sessions?schedule_id=${encodeURIComponent(schedule.id)}`,
+          { method: "GET" },
+        );
 
       if (requestVersion !== requestVersionRef.current) {
         return;
       }
 
+      let selectedSession =
+        existingSessions.find(
+          (item) => item.session_date === selectedDate,
+        ) ?? null;
+
+      /*
+       * Generate only when no session exists and both the
+       * schedule and template are operational.
+       */
+      const canGenerateSession = Boolean(
+        template.is_active &&
+          !template.deactivated_at &&
+          !template.revoked_at &&
+          schedule.is_active &&
+          !schedule.revoked_at,
+      );
+
+      if (!selectedSession && canGenerateSession) {
+        try {
+          selectedSession =
+            await apiRequest<QueueSession>(
+              `/queues/schedules/${schedule.id}/sessions/generate?session_date=${encodeURIComponent(selectedDate)}`,
+              { method: "POST" },
+            );
+        } catch (generationError) {
+          if (
+            generationError instanceof ApiError &&
+            generationError.status === 404
+          ) {
+            selectedSession = null;
+          } else {
+            throw generationError;
+          }
+        }
+      }
+
+      if (requestVersion !== requestVersionRef.current) {
+        return;
+      }
+
+      if (!selectedSession) {
+        setSession(null);
+        setSessionQueue(null);
+        setTokens([]);
+        return;
+      }
+
+      setSession(selectedSession);
+
       const sessionQueues =
         await apiRequest<SessionQueue[]>(
-          `/queues/sessions/${session.id}/queues`,
+          `/queues/sessions/${selectedSession.id}/queues`,
           { method: "GET" },
         );
 
@@ -550,23 +688,29 @@ export function QueueOperations({
       }
 
       const currentQueue = sessionQueues.find(
-        (queue) => queue.queue_template_id === template.id,
+        (queue) =>
+          queue.queue_template_id === template.id,
       );
 
       if (!currentQueue) {
-        throw new Error(
-          "This queue is not available in the selected session.",
-        );
+        setSessionQueue(null);
+        setTokens([]);
+        return;
       }
 
+      activeSessionQueueIdRef.current = currentQueue.id;
       setSessionQueue(currentQueue);
 
-      const queueTokens = await apiRequest<QueueToken[]>(
-        `/queues/session-queues/${currentQueue.id}/tokens`,
-        { method: "GET" },
-      );
+      const queueTokens =
+        await apiRequest<QueueToken[]>(
+          `/queues/session-queues/${currentQueue.id}/tokens`,
+          { method: "GET" },
+        );
 
-      if (requestVersion !== requestVersionRef.current) {
+      if (
+        requestVersion !== requestVersionRef.current ||
+        activeSessionQueueIdRef.current !== currentQueue.id
+      ) {
         return;
       }
 
@@ -577,6 +721,10 @@ export function QueueOperations({
       );
     } catch (loadError) {
       if (requestVersion === requestVersionRef.current) {
+        activeSessionQueueIdRef.current = null;
+        setSession(null);
+        setSessionQueue(null);
+        setTokens([]);
         setError(errorMessage(loadError));
       }
     } finally {
@@ -591,7 +739,7 @@ export function QueueOperations({
   }, [loadSession]);
 
   /* -------------------------------------------------------
-     Refresh current session queue and tokens
+     Refresh current session queue
   ------------------------------------------------------- */
 
   const refreshCurrentQueue = useCallback(async () => {
@@ -606,140 +754,164 @@ export function QueueOperations({
      WebSocket connection
   ------------------------------------------------------- */
 
-useEffect(() => {
-  if (!sessionQueue || !template) {
-    return;
-  }
-
-  const sessionQueueId = sessionQueue.id;
-
-  let active = true;
-  let reconnectDelay = 2000;
-
-  function connect() {
-    if (!active) {
-      return;
-    }
-
-    const accessToken = getAccessToken();
-
-    if (!accessToken) {
+  useEffect(() => {
+    if (
+      !sessionQueue ||
+      sessionQueue.status !== "active" ||
+      session?.status !== "active" ||
+      !template?.is_active ||
+      !schedule?.is_active
+    ) {
       setConnectionStatus("disconnected");
-
-      reconnectTimerRef.current = window.setTimeout(
-        connect,
-        reconnectDelay,
-      );
-
       return;
     }
 
-    setConnectionStatus("connecting");
+    const sessionQueueId = sessionQueue.id;
 
-    const websocket = new WebSocket(
-      getWebSocketUrl(
-        `/ws/business/session-queues/${sessionQueueId}`,
-      ),
-    );
+    let active = true;
+    let reconnectDelay = 2000;
 
-    websocketRef.current = websocket;
-
-    websocket.onopen = () => {
+    function connect() {
       if (!active) {
-        websocket.close();
         return;
       }
 
-      websocket.send(
-        JSON.stringify({
-          type: "authenticate",
-          token: accessToken,
-        }),
+      const accessToken = getAccessToken();
+
+      if (!accessToken) {
+        setConnectionStatus("disconnected");
+
+        reconnectTimerRef.current = window.setTimeout(
+          connect,
+          reconnectDelay,
+        );
+
+        return;
+      }
+
+      setConnectionStatus("connecting");
+
+      const websocket = new WebSocket(
+        getWebSocketUrl(
+          `/ws/business/session-queues/${sessionQueueId}`,
+        ),
       );
-    };
 
-    websocket.onmessage = (event) => {
-      if (!active) {
-        return;
-      }
+      websocketRef.current = websocket;
 
-      try {
-        const message = JSON.parse(event.data) as {
-          type?: string;
-        };
-
-        if (message.type === "connected") {
-          setConnectionStatus("connected");
-          reconnectDelay = 2000;
+      websocket.onopen = () => {
+        if (!active) {
+          websocket.close();
           return;
         }
 
-        if (
-          message.type === "queue.updated" ||
-          message.type === "token.updated"
-        ) {
-          void loadQueueData(sessionQueueId);
+        websocket.send(
+          JSON.stringify({
+            type: "authenticate",
+            token: accessToken,
+          }),
+        );
+      };
+
+      websocket.onmessage = (event) => {
+        if (!active) {
+          return;
         }
-      } catch {
-        // Ignore malformed WebSocket messages.
-      }
-    };
 
-    websocket.onerror = () => {
-      setConnectionStatus("disconnected");
-    };
+        try {
+          const message = JSON.parse(event.data) as {
+            type?: string;
+          };
 
-    websocket.onclose = () => {
-      if (!active) {
-        return;
-      }
+          if (message.type === "connected") {
+            setConnectionStatus("connected");
+            reconnectDelay = 2000;
+            return;
+          }
 
-      setConnectionStatus("disconnected");
+          if (
+            message.type === "queue.updated" ||
+            message.type === "token.updated"
+          ) {
+            void loadQueueData(sessionQueueId);
+          }
+        } catch {
+          // Ignore malformed WebSocket messages.
+        }
+      };
 
-      reconnectTimerRef.current = window.setTimeout(
-        connect,
-        reconnectDelay,
-      );
+      websocket.onerror = () => {
+        setConnectionStatus("disconnected");
+      };
 
-      reconnectDelay = Math.min(
-        reconnectDelay * 2,
-        15000,
-      );
-    };
-  }
+      websocket.onclose = () => {
+        if (!active) {
+          return;
+        }
 
-  connect();
+        setConnectionStatus("disconnected");
 
-  return () => {
-    active = false;
+        reconnectTimerRef.current = window.setTimeout(
+          connect,
+          reconnectDelay,
+        );
 
-    if (reconnectTimerRef.current !== null) {
-      window.clearTimeout(reconnectTimerRef.current);
+        reconnectDelay = Math.min(
+          reconnectDelay * 2,
+          15000,
+        );
+      };
     }
 
-    websocketRef.current?.close();
-    websocketRef.current = null;
-  };
-}, [sessionQueue?.id, template?.id, loadQueueData]);
+    connect();
+
+    return () => {
+      active = false;
+
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+      }
+
+      websocketRef.current?.close();
+      websocketRef.current = null;
+    };
+  }, [
+    sessionQueue?.id,
+    sessionQueue?.status,
+    session?.status,
+    template?.is_active,
+    schedule?.is_active,
+    loadQueueData,
+  ]);
+
   /* -------------------------------------------------------
      Periodic refresh fallback
   ------------------------------------------------------- */
 
   useEffect(() => {
-  if (!sessionQueue) {
-    return;
-  }
+    if (
+      !sessionQueue ||
+      sessionQueue.status !== "active" ||
+      session?.status !== "active"
+    ) {
+      return;
+    }
 
-  const sessionQueueId = sessionQueue.id;
+    const sessionQueueId = sessionQueue.id;
 
-  const interval = window.setInterval(() => {
-    void loadQueueData(sessionQueueId);
-  }, 15000);
+    const interval = window.setInterval(() => {
+      void loadQueueData(sessionQueueId);
+    }, 15000);
 
-  return () => {
-    window.clearInterval(interval);
-  };
-}, [sessionQueue?.id, loadQueueData]);
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [
+    sessionQueue?.id,
+    sessionQueue?.status,
+    session?.status,
+    loadQueueData,
+  ]);
 
   /* -------------------------------------------------------
      Queue lifecycle actions
@@ -752,10 +924,41 @@ useEffect(() => {
       return;
     }
 
+    if (!canManageQueueLifecycle) {
+      setError(
+        "This queue is read-only. Its historical records are still available.",
+      );
+      return;
+    }
+
     setActionLoading(action);
     setError("");
 
     try {
+      if (action === "start" || action === "resume") {
+        const currentSession =
+          await apiRequest<QueueSession>(
+            `/queues/sessions/${sessionQueue.session_id}`,
+            { method: "GET" },
+          );
+
+        if (currentSession.status === "scheduled") {
+          await apiRequest(
+            `/queues/sessions/${currentSession.id}/start`,
+            { method: "POST" },
+          );
+        } else if (currentSession.status === "paused") {
+          await apiRequest(
+            `/queues/sessions/${currentSession.id}/resume`,
+            { method: "POST" },
+          );
+        } else if (currentSession.status !== "active") {
+          throw new Error(
+            "The parent session is closed. This queue is read-only.",
+          );
+        }
+      }
+
       await apiRequest(
         `/queues/session-queues/${sessionQueue.id}/${action}`,
         { method: "POST" },
@@ -769,12 +972,56 @@ useEffect(() => {
     }
   }
 
+  /* -------------------------------------------------------
+     Parent session actions
+  ------------------------------------------------------- */
+
+  async function performParentSessionAction(
+    action: "start" | "resume",
+  ) {
+    if (!session || !sessionQueue || actionLoading) {
+      return;
+    }
+
+    if (!templateIsOperational) {
+      setError(
+        "This queue is deactivated or revoked. Historical records remain available, but live operations are disabled.",
+      );
+      return;
+    }
+
+    setActionLoading(`session-${action}`);
+    setError("");
+
+    try {
+      await apiRequest(
+        `/queues/sessions/${session.id}/${action}`,
+        { method: "POST" },
+      );
+
+      await loadQueueData(sessionQueue.id);
+    } catch (actionError) {
+      setError(errorMessage(actionError));
+    } finally {
+      setActionLoading(null);
+    }
+  }
+
+  /* -------------------------------------------------------
+     End queue
+  ------------------------------------------------------- */
+
   async function endQueue() {
     if (
       !sessionQueue ||
       actionLoading ||
       !endReason.trim()
     ) {
+      return;
+    }
+
+    if (!canManageQueueLifecycle) {
+      setError("This queue is read-only.");
       return;
     }
 
@@ -813,6 +1060,13 @@ useEffect(() => {
     event.preventDefault();
 
     if (!sessionQueue || actionLoading) {
+      return;
+    }
+
+    if (!canManageTokens) {
+      setError(
+        "Tokens can only be managed while the queue and parent session are active.",
+      );
       return;
     }
 
@@ -863,6 +1117,13 @@ useEffect(() => {
       return;
     }
 
+    if (!canManageTokens) {
+      setError(
+        "Tokens can only be managed while the queue and parent session are active.",
+      );
+      return;
+    }
+
     setActionLoading("call-next");
     setError("");
 
@@ -892,6 +1153,13 @@ useEffect(() => {
       return;
     }
 
+    if (!canManageTokens) {
+      setError(
+        "Tokens can only be managed while the queue and parent session are active.",
+      );
+      return;
+    }
+
     setActionLoading(`${action}-${token.id}`);
     setError("");
 
@@ -910,7 +1178,7 @@ useEffect(() => {
   }
 
   /* -------------------------------------------------------
-     Derived data
+     Derived state
   ------------------------------------------------------- */
 
   const waitingTokens = tokens.filter(
@@ -943,13 +1211,44 @@ useEffect(() => {
     );
   });
 
-  const queueIsTerminal =
-    sessionQueue
-      ? isTerminalQueue(sessionQueue.status)
-      : false;
+  const templateIsOperational = Boolean(
+    template &&
+      template.is_active &&
+      !template.deactivated_at &&
+      !template.revoked_at &&
+      schedule?.is_active &&
+      !schedule.revoked_at,
+  );
 
-  const canManageTokens =
-    sessionQueue?.status === "active";
+  const sessionIsTerminal = Boolean(
+    session && isTerminalQueue(session.status),
+  );
+
+  const queueIsTerminal = Boolean(
+    (sessionQueue && isTerminalQueue(sessionQueue.status)) ||
+      sessionIsTerminal,
+  );
+
+  const canManageQueueLifecycle = Boolean(
+    templateIsOperational &&
+      session &&
+      !sessionIsTerminal,
+  );
+
+  const canManageTokens = Boolean(
+    sessionQueue?.status === "active" &&
+      session?.status === "active" &&
+      templateIsOperational,
+  );
+
+  const isHistoricalOnly = Boolean(
+    template &&
+      (!template.is_active ||
+        template.deactivated_at ||
+        template.revoked_at ||
+        !schedule?.is_active ||
+        schedule.revoked_at),
+  );
 
   /* -------------------------------------------------------
      Loading state
@@ -986,32 +1285,35 @@ useEffect(() => {
           </h1>
 
           <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">
-            {template?.description ||
-              "Manage customers, tokens, and live queue activity."}
+            Manage live activity or review historical customers and tokens.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold ${
-              connectionStatus === "connected"
-                ? "bg-success/10 text-success"
-                : "bg-warning/10 text-warning"
-            }`}
-          >
+          {sessionQueue?.status === "active" &&
+          session?.status === "active" ? (
             <span
-              className={`size-1.5 rounded-full ${
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold ${
                 connectionStatus === "connected"
-                  ? "bg-success"
-                  : "bg-warning"
+                  ? "bg-success/10 text-success"
+                  : "bg-warning/10 text-warning"
               }`}
-            />
-            {connectionStatus === "connected"
-              ? "Live updates connected"
-              : connectionStatus === "connecting"
-                ? "Connecting..."
-                : "Refresh fallback active"}
-          </span>
+            >
+              <span
+                className={`size-1.5 rounded-full ${
+                  connectionStatus === "connected"
+                    ? "bg-success"
+                    : "bg-warning"
+                }`}
+              />
+
+              {connectionStatus === "connected"
+                ? "Live updates connected"
+                : connectionStatus === "connecting"
+                  ? "Connecting..."
+                  : "Refresh fallback active"}
+            </span>
+          ) : null}
 
           <button
             type="button"
@@ -1045,8 +1347,8 @@ useEffect(() => {
           </h2>
 
           <p className="mt-1 text-xs leading-5 text-muted">
-            Select a date to open or generate its queue session.
-            Session dates use {schedule?.timezone ?? "the schedule timezone"}.
+            Select a date to view its session and token history.
+            Existing sessions remain accessible after deactivation or revocation.
           </p>
         </div>
 
@@ -1078,27 +1380,42 @@ useEffect(() => {
         </section>
       ) : null}
 
-      {!sessionLoading && !sessionQueue ? (
+      {!sessionLoading && !session ? (
         <section className="ql-card">
           <EmptyState
-            title="No session available for this date"
-            description="Check that the selected date matches this queue's schedule and that the queue and its schedule are active."
+            title="No session found for this date"
+            description={
+              isHistoricalOnly
+                ? "This queue is deactivated or revoked. No existing session was found for the selected date, and new sessions cannot be generated."
+                : "There is no existing session for this date. If the date matches the operating schedule, a session will be generated automatically."
+            }
           />
 
-          <div className="flex justify-center pb-6">
-            <button
-              type="button"
-              onClick={() => void loadSession()}
-              className="ql-button ql-button-primary"
-            >
-              <Icon className="text-base">refresh</Icon>
-              Try again
-            </button>
-          </div>
+          {!isHistoricalOnly ? (
+            <div className="flex justify-center pb-6">
+              <button
+                type="button"
+                onClick={() => void loadSession()}
+                className="ql-button ql-button-primary"
+              >
+                <Icon className="text-base">refresh</Icon>
+                Try again
+              </button>
+            </div>
+          ) : null}
         </section>
       ) : null}
 
-      {!sessionLoading && sessionQueue ? (
+      {!sessionLoading && session && !sessionQueue ? (
+        <section className="ql-card">
+          <EmptyState
+            title="Queue not found in this session"
+            description="The selected session exists, but it does not contain this queue. The queue may have been created after this session was generated."
+          />
+        </section>
+      ) : null}
+
+      {!sessionLoading && session && sessionQueue ? (
         <>
           {/* Queue overview */}
 
@@ -1119,15 +1436,19 @@ useEffect(() => {
                     schedule?.timezone ?? "UTC",
                   )}
                   {" · "}
-                  {formatTime(
+                  {formatDateTime(
                     sessionQueue.starts_at,
                     schedule?.timezone ?? "UTC",
                   )}
                   {" – "}
-                  {formatTime(
+                  {formatDateTime(
                     sessionQueue.ends_at,
                     schedule?.timezone ?? "UTC",
                   )}
+                </p>
+
+                <p className="mt-1 text-xs text-muted">
+                  Parent session: {session.status}
                 </p>
 
                 {sessionQueue.ended_reason ? (
@@ -1142,33 +1463,33 @@ useEffect(() => {
                   <>
                     <button
                       type="button"
-                      disabled={Boolean(actionLoading)}
+                      disabled={
+                        Boolean(actionLoading) ||
+                        !canManageQueueLifecycle
+                      }
                       onClick={() =>
                         void performQueueAction("start")
                       }
                       className="ql-button ql-button-primary"
                     >
-                      {actionLoading === "start" ? (
-                        <Icon className="animate-spin text-base">
-                          progress_activity
-                        </Icon>
-                      ) : (
-                        <Icon className="text-base">
-                          play_arrow
-                        </Icon>
-                      )}
+                      <Icon className="text-base">
+                        play_arrow
+                      </Icon>
                       Start queue
                     </button>
 
                     <button
                       type="button"
-                      disabled={Boolean(actionLoading)}
+                      disabled={
+                        Boolean(actionLoading) ||
+                        !canManageQueueLifecycle
+                      }
                       onClick={() =>
                         void performQueueAction("cancel")
                       }
                       className="ql-button ql-button-danger"
                     >
-                      Cancel session queue
+                      Cancel queue
                     </button>
                   </>
                 ) : null}
@@ -1177,7 +1498,11 @@ useEffect(() => {
                   <>
                     <button
                       type="button"
-                      disabled={Boolean(actionLoading)}
+                      disabled={
+                        Boolean(actionLoading) ||
+                        !canManageQueueLifecycle ||
+                        session.status !== "active"
+                      }
                       onClick={() =>
                         void performQueueAction("pause")
                       }
@@ -1189,7 +1514,11 @@ useEffect(() => {
 
                     <button
                       type="button"
-                      disabled={Boolean(actionLoading)}
+                      disabled={
+                        Boolean(actionLoading) ||
+                        !canManageQueueLifecycle ||
+                        session.status !== "active"
+                      }
                       onClick={() =>
                         void performQueueAction("complete")
                       }
@@ -1203,7 +1532,10 @@ useEffect(() => {
 
                     <button
                       type="button"
-                      disabled={Boolean(actionLoading)}
+                      disabled={
+                        Boolean(actionLoading) ||
+                        !canManageQueueLifecycle
+                      }
                       onClick={() => setShowEndDialog(true)}
                       className="ql-button ql-button-danger"
                     >
@@ -1217,7 +1549,10 @@ useEffect(() => {
                   <>
                     <button
                       type="button"
-                      disabled={Boolean(actionLoading)}
+                      disabled={
+                        Boolean(actionLoading) ||
+                        !canManageQueueLifecycle
+                      }
                       onClick={() =>
                         void performQueueAction("resume")
                       }
@@ -1231,7 +1566,10 @@ useEffect(() => {
 
                     <button
                       type="button"
-                      disabled={Boolean(actionLoading)}
+                      disabled={
+                        Boolean(actionLoading) ||
+                        !canManageQueueLifecycle
+                      }
                       onClick={() => setShowEndDialog(true)}
                       className="ql-button ql-button-danger"
                     >
@@ -1239,6 +1577,42 @@ useEffect(() => {
                       End queue
                     </button>
                   </>
+                ) : null}
+
+                {sessionQueue.status === "active" &&
+                session.status === "scheduled" ? (
+                  <button
+                    type="button"
+                    disabled={
+                      Boolean(actionLoading) ||
+                      !canManageQueueLifecycle
+                    }
+                    onClick={() =>
+                      void performParentSessionAction("start")
+                    }
+                    className="ql-button ql-button-primary"
+                  >
+                    <Icon className="text-base">play_arrow</Icon>
+                    Start parent session
+                  </button>
+                ) : null}
+
+                {sessionQueue.status === "active" &&
+                session.status === "paused" ? (
+                  <button
+                    type="button"
+                    disabled={
+                      Boolean(actionLoading) ||
+                      !canManageQueueLifecycle
+                    }
+                    onClick={() =>
+                      void performParentSessionAction("resume")
+                    }
+                    className="ql-button ql-button-primary"
+                  >
+                    <Icon className="text-base">play_arrow</Icon>
+                    Resume parent session
+                  </button>
                 ) : null}
               </div>
             </div>
@@ -1248,6 +1622,7 @@ useEffect(() => {
                 <p className="text-xs text-muted">
                   Total tokens
                 </p>
+
                 <p className="mt-2 font-headline text-2xl font-bold tabular-nums">
                   {tokens.length}
                 </p>
@@ -1257,6 +1632,7 @@ useEffect(() => {
                 <p className="text-xs text-muted">
                   Waiting
                 </p>
+
                 <p className="mt-2 font-headline text-2xl font-bold tabular-nums">
                   {waitingTokens.length}
                 </p>
@@ -1266,6 +1642,7 @@ useEffect(() => {
                 <p className="text-xs text-muted">
                   Currently serving
                 </p>
+
                 <p className="mt-2 font-headline text-2xl font-bold tabular-nums">
                   {servingToken
                     ? formatTokenNumber(
@@ -1279,23 +1656,41 @@ useEffect(() => {
                 <p className="text-xs text-muted">
                   Completed
                 </p>
+
                 <p className="mt-2 font-headline text-2xl font-bold tabular-nums">
                   {completedCount}
                 </p>
               </div>
             </div>
 
+            {isHistoricalOnly ? (
+              <div className="rounded-lg border border-warning/20 bg-warning/10 px-4 py-3 text-sm leading-6 text-warning">
+                This queue is deactivated or revoked. Historical
+                customer and token records are preserved and
+                available below. Live operations are disabled.
+              </div>
+            ) : null}
+
+            {session.status === "paused" && !queueIsTerminal ? (
+              <div className="rounded-lg border border-warning/20 bg-warning/10 px-4 py-3 text-sm leading-6 text-warning">
+                The parent session is paused. Resume the parent
+                session before issuing or calling tokens.
+              </div>
+            ) : null}
+
             {sessionQueue.status === "paused" ? (
-              <div className="rounded-lg border border-warning/20 bg-warning/10 px-4 py-3 text-sm text-warning">
-                This queue is paused. Existing tokens are preserved,
-                but new tokens cannot be issued or called until it resumes.
+              <div className="rounded-lg border border-warning/20 bg-warning/10 px-4 py-3 text-sm leading-6 text-warning">
+                This queue is paused. Existing tokens are
+                preserved, but new tokens cannot be issued or
+                called until it resumes.
               </div>
             ) : null}
 
             {queueIsTerminal ? (
-              <div className="rounded-lg border border-border bg-surface-muted px-4 py-3 text-sm text-muted">
-                This queue is closed and read-only. Historical
-                customer and token records remain available.
+              <div className="rounded-lg border border-border bg-surface-muted px-4 py-3 text-sm leading-6 text-muted">
+                This queue session is closed and read-only.
+                Historical customer and token records remain
+                available.
               </div>
             ) : null}
           </section>
@@ -1316,7 +1711,7 @@ useEffect(() => {
                 </div>
 
                 <span className="rounded-full bg-success/10 px-2.5 py-1 text-[11px] font-semibold text-success">
-                  Live counter
+                  {canManageTokens ? "Live counter" : "Read-only"}
                 </span>
               </div>
 
@@ -1353,98 +1748,92 @@ useEffect(() => {
                       </p>
                     </div>
 
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        disabled={
-                          !canManageTokens ||
-                          Boolean(actionLoading)
-                        }
-                        onClick={() =>
-                          void performTokenAction(
-                            servingToken,
-                            "complete",
-                          )
-                        }
-                        className="ql-button ql-button-success"
-                      >
-                        <Icon className="text-base">
-                          check_circle
-                        </Icon>
-                        Complete
-                      </button>
+                    {canManageTokens ? (
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={Boolean(actionLoading)}
+                          onClick={() =>
+                            void performTokenAction(
+                              servingToken,
+                              "complete",
+                            )
+                          }
+                          className="ql-button ql-button-success"
+                        >
+                          <Icon className="text-base">
+                            check_circle
+                          </Icon>
+                          Complete
+                        </button>
 
-                      <button
-                        type="button"
-                        disabled={
-                          !canManageTokens ||
-                          Boolean(actionLoading)
-                        }
-                        onClick={() =>
-                          void performTokenAction(
-                            servingToken,
-                            "skip",
-                          )
-                        }
-                        className="ql-button ql-button-secondary"
-                      >
-                        <Icon className="text-base">
-                          skip_next
-                        </Icon>
-                        Skip
-                      </button>
-                    </div>
+                        <button
+                          type="button"
+                          disabled={Boolean(actionLoading)}
+                          onClick={() =>
+                            void performTokenAction(
+                              servingToken,
+                              "skip",
+                            )
+                          }
+                          className="ql-button ql-button-secondary"
+                        >
+                          <Icon className="text-base">
+                            skip_next
+                          </Icon>
+                          Skip
+                        </button>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               ) : (
                 <div className="mt-5 rounded-xl border border-dashed border-border">
                   <EmptyState
                     title="No customer is being served"
-                    description="Call the next waiting customer when the queue is active."
+                    description="There is no serving token in this session."
                   />
                 </div>
               )}
 
-              <div className="mt-5 flex flex-col gap-2 sm:flex-row">
-                <button
-                  type="button"
-                  disabled={
-                    !canManageTokens ||
-                    waitingTokens.length === 0 ||
-                    Boolean(actionLoading)
-                  }
-                  onClick={() => void callNextToken()}
-                  className="ql-button ql-button-primary flex-1"
-                >
-                  {actionLoading === "call-next" ? (
-                    <Icon className="animate-spin text-base">
-                      progress_activity
-                    </Icon>
-                  ) : (
-                    <Icon className="text-base">
-                      campaign
-                    </Icon>
-                  )}
-                  Call next customer
-                </button>
+              {canManageTokens ? (
+                <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+                  <button
+                    type="button"
+                    disabled={
+                      waitingTokens.length === 0 ||
+                      Boolean(actionLoading)
+                    }
+                    onClick={() => void callNextToken()}
+                    className="ql-button ql-button-primary flex-1"
+                  >
+                    {actionLoading === "call-next" ? (
+                      <Icon className="animate-spin text-base">
+                        progress_activity
+                      </Icon>
+                    ) : (
+                      <Icon className="text-base">
+                        campaign
+                      </Icon>
+                    )}
+                    Call next customer
+                  </button>
 
-                <button
-                  type="button"
-                  disabled={
-                    !canManageTokens ||
-                    Boolean(actionLoading)
-                  }
-                  onClick={() =>
-                    setShowWalkInForm((visible) => !visible)
-                  }
-                  className="ql-button ql-button-secondary flex-1"
-                >
-                  <Icon className="text-base">person_add</Icon>
-                  Add walk-in customer
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    disabled={Boolean(actionLoading)}
+                    onClick={() =>
+                      setShowWalkInForm((visible) => !visible)
+                    }
+                    className="ql-button ql-button-secondary flex-1"
+                  >
+                    <Icon className="text-base">person_add</Icon>
+                    Add walk-in customer
+                  </button>
+                </div>
+              ) : null}
 
-              {showWalkInForm ? (
+              {showWalkInForm && canManageTokens ? (
                 <form
                   onSubmit={handleWalkInSubmit}
                   className="mt-5 space-y-4 rounded-xl border border-border bg-surface-muted/50 p-4"
@@ -1561,7 +1950,7 @@ useEffect(() => {
               {waitingTokens.length === 0 ? (
                 <EmptyState
                   title="No waiting customers"
-                  description="New customers will appear here when tokens are issued."
+                  description="There are no waiting tokens in this session."
                 />
               ) : (
                 <div className="max-h-[430px] divide-y divide-border overflow-y-auto">
@@ -1584,25 +1973,22 @@ useEffect(() => {
                         </p>
                       </div>
 
-                      <button
-                        type="button"
-                        disabled={
-                          !canManageTokens ||
-                          Boolean(actionLoading)
-                        }
-                        onClick={() =>
-                          void performTokenAction(
-                            token,
-                            "cancel",
-                          )
-                        }
-                        aria-label={`Cancel token ${token.token_number}`}
-                        className="rounded-lg p-2 text-muted transition-colors hover:bg-danger/10 hover:text-danger"
-                      >
-                        <Icon className="text-lg">
-                          close
-                        </Icon>
-                      </button>
+                      {canManageTokens ? (
+                        <button
+                          type="button"
+                          disabled={Boolean(actionLoading)}
+                          onClick={() =>
+                            void performTokenAction(
+                              token,
+                              "cancel",
+                            )
+                          }
+                          aria-label={`Cancel token ${token.token_number}`}
+                          className="rounded-lg p-2 text-muted transition-colors hover:bg-danger/10 hover:text-danger"
+                        >
+                          <Icon className="text-lg">close</Icon>
+                        </button>
+                      ) : null}
                     </div>
                   ))}
                 </div>
@@ -1645,7 +2031,7 @@ useEffect(() => {
                 title="No tokens found"
                 description={
                   tokens.length === 0
-                    ? "Tokens will appear here after customers join or the business issues walk-in tokens."
+                    ? "There are no tokens in this session."
                     : "Try changing your search."
                 }
               />
@@ -1683,9 +2069,7 @@ useEffect(() => {
                         className="transition-colors hover:bg-surface-muted/40"
                       >
                         <td className="px-5 py-4 font-semibold tabular-nums">
-                          {formatTokenNumber(
-                            token.token_number,
-                          )}
+                          {formatTokenNumber(token.token_number)}
                         </td>
 
                         <td className="px-4 py-4 text-sm font-medium">
@@ -1736,8 +2120,8 @@ useEffect(() => {
                 </h2>
 
                 <p className="mt-1 text-sm leading-6 text-muted">
-                  This will close the live queue. Existing customer
-                  and token records will be preserved.
+                  This will close the live queue. Existing
+                  customer and token records will be preserved.
                 </p>
               </div>
 
@@ -1786,7 +2170,8 @@ useEffect(() => {
                 type="button"
                 disabled={
                   !endReason.trim() ||
-                  actionLoading === "end"
+                  actionLoading === "end" ||
+                  !canManageQueueLifecycle
                 }
                 onClick={() => void endQueue()}
                 className="ql-button ql-button-danger"
